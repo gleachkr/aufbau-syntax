@@ -6,7 +6,7 @@
 
 import type { Span } from "./diagnostics.js";
 
-export type Fixity = "general" | "infixl" | "infixr" | "prefix";
+export type Fixity = "general" | "infixl" | "infixr" | "postfix" | "prefix";
 
 export type Term = AppTerm | HoleTerm | VariableTerm;
 

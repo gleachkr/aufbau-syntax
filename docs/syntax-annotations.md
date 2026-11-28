@@ -18,7 +18,13 @@ Attachment rules:
 | `elided` | a nullary term |
 | `role` | a `sort`, a `term`, a `def`, an `axiom`, or a `theorem` |
 | `alias` | an `axiom` or a `theorem` |
+| `forbid` | a two-place term with an infix notation |
+| `postfix` | a one-place term |
 | everything else | any statement — the effect is spec-wide |
+
+An annotation about one declaration sits on it and never names it; a
+misplaced one is refused (`juxtaposed_target`, `refusal_target`,
+`postfix_target`).
 
 ## The lexicon needs no `@syntax` at all
 
@@ -363,6 +369,49 @@ neither; see `role` below for keeping the choice in the spec.
   stays — a sign declared tighter than the connective writes `■ (A ∧ B)`.
 - `rotate-brackets <pairs…>` — reserved: accepted and carried on the spec,
   not yet honored by the printer.
+
+## `postfix $<token>$ prec <precedence>`
+
+```text
+--| @syntax delimiter $ ( ) 0 ' + × $
+--| @syntax postfix $'$ prec 1000
+term suc (n: tm): tm;
+```
+
+A notation written after its one argument, as Open Logic writes
+successor: `x'`, `0'''`, `(x + y)'`. MM0 has none — a notation's first
+literal must be a constant — so this one is the surface's alone. Student
+text reads it, display writes it, and engine text spells the term by its
+last MM0 notation or, with none, by name (`suc (x)`); `stripSyntaxAnnotations`
+leaves the engine nothing to see. A `postfix` token in engine-mode input
+is refused.
+
+- **Precedence** is an operator's, read the way the precedence parser
+  reads every other: the token applies to the expression before it when
+  its precedence is at least the slot's. It iterates (`x''`), and a prefix
+  operand takes it exactly when it binds tighter than the prefix — with
+  `'` at 1000 and `¬` at 40, `¬x' = 0` is `¬((x') = 0)`; a prefix tighter
+  than the postfix gives `(-x)'` for `-x'`. An infix of the same
+  precedence groups as associativity says: `x + y'` is `(x + y)'` beside
+  an `infixl +` at the postfix's precedence, `x + (y')` beside an `infixr`
+  one, and the printer brackets accordingly.
+- **The token** is a token like any notation's, so it may mean nothing
+  else (`token_conflict`), and it reads glued to its operand (`x'`) only
+  where a surface delimiter cuts it off — declare it one. Only the surface
+  delimiters can kill it (`delimiter_splits_token`), since the engine never
+  reads it.
+- **The term** is the `term` or `def` the annotation sits on
+  (`postfix_target` anywhere else), and must take exactly one regular
+  argument and no bound one (`postfix_arity`). The shape is MM0's `prefix`
+  statement without the name, which the attachment already gives.
+- **Canonical spelling.** A term's postfix notation is how display writes
+  it, whatever else it declares — that is what declaring one is for — and
+  `spellingsOf` lists it first. `SurfaceLanguage.canonical` is display's
+  choice; `engineCanonical` is the engine's, and never holds one.
+- **Juxtaposition.** A glued argument is one token (`Rxy`), so a postfix
+  application is never glued onto a name: display brackets the arguments
+  instead (`R(x'y)` where the argument comma is itself juxtaposed), which
+  reads back.
 
 ## `elab $ <pattern> $ => $ <template> $ [input-only]`
 

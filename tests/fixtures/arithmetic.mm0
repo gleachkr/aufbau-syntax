@@ -1,0 +1,43 @@
+-- First-order arithmetic in the language of the Open Logic Project's
+-- incompleteness texts: the constant 0, successor written after its
+-- argument (x', 0'''), +, ×, < and =. MM0 has no postfix notation, so
+-- successor's is surface only: students write x', display prints it, and
+-- engine text is `suc x`.
+--| @syntax delimiter $ ( ) 0 ' + × < = ¬ ∧ ∨ → ∀ ∃ $
+--| @syntax brackets ( )
+--| @syntax display drop-outer-parens
+delimiter $ ( ) $;
+
+provable sort wff;
+--| @vars x y z
+sort tm;
+
+term zero: tm;
+prefix zero: $0$ prec max;
+--| @syntax postfix $'$ prec 1000
+term suc (n: tm): tm;
+term add (a b: tm): tm;
+infixl add: $+$ prec 60;
+term mul (a b: tm): tm;
+infixl mul: $×$ prec 70;
+
+term eq (a b: tm): wff;
+infixl eq: $=$ prec 50;
+term lt (a b: tm): wff;
+infixl lt: $<$ prec 50;
+
+term not (p: wff): wff;
+prefix not: $¬$ prec 40;
+term and (p q: wff): wff;
+infixl and: $∧$ prec 30;
+term or (p q: wff): wff;
+infixl or: $∨$ prec 30;
+term imp (p q: wff): wff;
+infixr imp: $→$ prec 20;
+term all {x: tm} (p: wff x): wff;
+prefix all: $∀$ prec 40;
+term ex {x: tm} (p: wff x): wff;
+prefix ex: $∃$ prec 40;
+
+axiom refl (a: tm): $ a = a $;
+axiom succ_inj (a b: tm): $ suc a = suc b $ > $ a = b $;

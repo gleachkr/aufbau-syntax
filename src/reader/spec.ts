@@ -201,12 +201,40 @@ export type NotationInfo =
     }
   | {
       readonly form: "simple";
-      readonly fixity: "infixl" | "infixr" | "prefix";
+      /**
+       * `postfix` is `@syntax postfix`, which MM0 has no statement for: a
+       * surface notation, read in student text and written by display,
+       * never by engine text.
+       */
+      readonly fixity: "infixl" | "infixr" | "postfix" | "prefix";
       readonly prec: Precedence;
       readonly span: Span;
       readonly term: string;
       readonly token: string;
     };
+
+/** An MM0 `infixl` or `infixr` notation: two operands, one token between. */
+export function isInfixNotation(
+  notation: NotationInfo,
+): notation is NotationInfo & {
+  readonly form: "simple";
+  readonly fixity: "infixl" | "infixr";
+} {
+  return (
+    notation.form === "simple" &&
+    (notation.fixity === "infixl" || notation.fixity === "infixr")
+  );
+}
+
+/** An `@syntax postfix` notation: one operand, the token after it. */
+export function isPostfixNotation(
+  notation: NotationInfo,
+): notation is NotationInfo & {
+  readonly form: "simple";
+  readonly fixity: "postfix";
+} {
+  return notation.form === "simple" && notation.fixity === "postfix";
+}
 
 export interface Spec {
   readonly coercions: readonly CoercionInfo[];
@@ -222,7 +250,11 @@ export interface Spec {
   /** Always starts with the built-in `("(", ")")` pair. */
   readonly groupingPairs: readonly (readonly [string, string])[];
   readonly lints: readonly LintName[];
-  /** In declaration order; the last notation for a term is canonical. */
+  /**
+   * In declaration order, `@syntax postfix` among them. The last notation
+   * for a term is canonical, save that a postfix one is display's spelling
+   * wherever it stands, and never engine text's.
+   */
   readonly notations: readonly NotationInfo[];
   readonly elabRules: readonly ElabRule[];
   /**
@@ -265,6 +297,8 @@ const TEMPLATES: Record<string, string> = {
   unknown_sort: "sort {name} is not declared",
   unknown_term: "term {name} is not declared",
   infix_arity: "an infix operator needs exactly two regular arguments",
+  postfix_arity: "a postfix operator needs exactly one regular argument",
+  postfix_target: "@syntax postfix must sit on the term it writes",
   unknown_notation_variable:
     "notation variable {name} is not one of the declaration's binders",
   token_conflict:
@@ -511,14 +545,23 @@ function tokenSpans(spec: Spec): Map<string, Span> {
 function reportDeadTokens(spec: Spec, diagnostics: Diagnostic[]): void {
   // The theory's own delimiters, not the surface set: a token the surface
   // letters split (`tsub` under forallx) is an engine-only notation, and
-  // `delimiter_token_not_delimited` already says so.
+  // `delimiter_token_not_delimited` already says so. A postfix token is
+  // the exception: the engine never reads one, so only the surface
+  // delimiters can kill it.
   const rules = delimiterRules(spec.delimiters);
+  const surfaceRules = delimiterRules(spec.surfaceDelimiters);
+  const postfix = new Set(
+    spec.notations
+      .filter(isPostfixNotation)
+      .map((notation) => notation.token),
+  );
   const spans = tokenSpans(spec);
 
   for (const token of surfaceVocabulary(spec).tokens) {
     const span = spans.get(token);
+    const reading = postfix.has(token) ? surfaceRules : rules;
 
-    if (span === undefined || isReachableChunk(token, rules)) {
+    if (span === undefined || isReachableChunk(token, reading)) {
       continue;
     }
 
@@ -897,6 +940,24 @@ export function parseSpec(source: string): SpecParse {
         continue;
       }
 
+      // A notation like MM0's own, so it joins them where it is written:
+      // just before the term it sits on.
+      if (parsed.annotation.kind === "postfix") {
+        if (statement.kind === "term" || statement.kind === "def") {
+          notations.push({
+            fixity: "postfix",
+            form: "simple",
+            prec: parsed.annotation.prec,
+            span: annotation.span,
+            term: statement.name,
+            token: parsed.annotation.token,
+          });
+        } else {
+          report(diagnostics, "postfix_target", {}, annotation.span);
+        }
+        continue;
+      }
+
       attached.push({
         annotation: parsed.annotation,
         span: annotation.span,
@@ -1202,9 +1263,7 @@ export function parseSpec(source: string): SpecParse {
         if (
           !notations.some(
             (notation) =>
-              notation.term === info.name &&
-              notation.form === "simple" &&
-              notation.fixity !== "prefix",
+              notation.term === info.name && isInfixNotation(notation),
           )
         ) {
           report(diagnostics, "juxtaposed_needs_notation", {}, span);
@@ -1377,9 +1436,7 @@ export function parseSpec(source: string): SpecParse {
           regularBinders(info.binders).length !== 2 ||
           !notations.some(
             (notation) =>
-              notation.term === info.name &&
-              notation.form === "simple" &&
-              notation.fixity !== "prefix",
+              notation.term === info.name && isInfixNotation(notation),
           )
         ) {
           report(diagnostics, "refusal_target", {}, span);
@@ -1481,12 +1538,19 @@ export function parseSpec(source: string): SpecParse {
     }
 
     if (
-      notation.form === "simple" &&
-      notation.fixity !== "prefix" &&
+      isInfixNotation(notation) &&
       (regularBinders(info.binders).length !== 2 ||
         info.binders.some((b) => b.binds))
     ) {
       report(diagnostics, "infix_arity", {}, notation.span);
+    }
+
+    if (
+      isPostfixNotation(notation) &&
+      (regularBinders(info.binders).length !== 1 ||
+        info.binders.some((b) => b.binds))
+    ) {
+      report(diagnostics, "postfix_arity", {}, notation.span);
     }
 
     const token =
@@ -1516,11 +1580,7 @@ export function parseSpec(source: string): SpecParse {
   const precFixities = new Map<number, Set<"infixl" | "infixr">>();
 
   for (const notation of notations) {
-    if (
-      notation.form === "simple" &&
-      notation.fixity !== "prefix" &&
-      typeof notation.prec === "number"
-    ) {
+    if (isInfixNotation(notation) && typeof notation.prec === "number") {
       const set = precFixities.get(notation.prec) ?? new Set();
       set.add(notation.fixity);
       precFixities.set(notation.prec, set);

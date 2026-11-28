@@ -58,7 +58,11 @@ export type {
   SpecParse,
   TermInfo,
 } from "./reader/spec.js";
-export { parseSpec } from "./reader/spec.js";
+export {
+  isInfixNotation,
+  isPostfixNotation,
+  parseSpec,
+} from "./reader/spec.js";
 export type {
   Annotation,
   AssertStatement,

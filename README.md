@@ -52,11 +52,14 @@ One spec file per textbook system; no code per system.
 4. **Math parser** — a faithful port of MM0's dynamic precedence parser,
    extended by declared conventions only: variant grouping pairs, a closed
    set of lints, per-connective `forbid` lists refusing unbracketed
-   operands, and per-term `elided` (bare `P` is
+   operands, per-term `elided` (bare `P` is
    `P(snil)`) and `juxtaposed` (adjacency at a sort denotes its combiner —
-   `Rxy` in argument position, `ab` for `a*b` free-standing) flags.
-5. **Printer** — last-declared notation is canonical; minimal parentheses
-   by precedence; display options; invertible elab rules delaborate.
+   `Rxy` in argument position, `ab` for `a*b` free-standing) flags, and
+   `postfix` notations, which MM0 cannot declare (`x'` for successor).
+5. **Printer** — last-declared notation is canonical, save that display
+   prefers a postfix one and engine text never writes one; minimal
+   parentheses by precedence; display options; invertible elab rules
+   delaborate.
 
 ## Status
 

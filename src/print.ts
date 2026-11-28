@@ -14,7 +14,9 @@
  * a right-only `,` writes `a, b`.
  *
  * **Engine** is what the Aufbau compiler's own math parser reads: the same
- * canonical spellings, every token whitespace-separated, every compound
+ * canonical spellings — bar `@syntax postfix`, which MM0 cannot declare, so
+ * a term written `x'` in display is `suc x` here, by its last MM0 notation
+ * or its name — every token whitespace-separated, every compound
  * operand parenthesized, and coercion wrappers omitted (the engine
  * re-inserts them). Lexicon names print as constructor application —
  * `F ((x , y))`, `P (snil)` — which is valid at any slot once
@@ -41,6 +43,7 @@
 import { adjoin, type DelimiterRules } from "./delimiters.js";
 import { delaborate, delaborateTracked, type Elaborated } from "./elab.js";
 import { generalParts, precNum, type SurfaceLanguage } from "./parse.js";
+import { isInfixNotation, isPostfixNotation } from "./reader/spec.js";
 import type { Term } from "./term.js";
 
 export type PrintMode = "display" | "engine";
@@ -207,7 +210,7 @@ function engine(printer: Printer, term: Term): string {
     return engine(printer, inner);
   }
 
-  const notation = lang.canonical.get(term.term);
+  const notation = lang.engineCanonical.get(term.term);
 
   // A term with no notation is written as application in full —
   // `P (snil)`, `R ((x , y))` — which the compiler reads at
@@ -278,7 +281,7 @@ function engineOperand(printer: Printer, term: Term | undefined): string {
     bearer.kind !== "app" ||
     (bearer.kind === "app" &&
       bearer.args.length === 0 &&
-      lang.canonical.get(bearer.term) === undefined) ||
+      lang.engineCanonical.get(bearer.term) === undefined) ||
     rendered.startsWith("(");
 
   return bare ? rendered : grouped(printer, rendered);
@@ -533,7 +536,33 @@ function display(
   const binders = lang.spec.terms.get(term.term)?.binders ?? [];
   const at = (index: number): readonly number[] => [...path, index];
 
-  if (notation.form === "simple" && notation.fixity !== "prefix") {
+  if (isPostfixNotation(notation)) {
+    // The operand is read before the token, as the left operand of an
+    // infix is: bare when it binds at least as tight as the token and its
+    // right edge would not take the token in — `(x + y)'` keeps its pair.
+    const prec = precNum(notation.prec);
+    const operandPiece = fitArg(
+      printer,
+      term.args[0],
+      prec,
+      prec,
+      outermost(printer, term, term.args[0]),
+      at(0),
+    );
+
+    return {
+      ...setPieces(
+        printer,
+        [operand(operandPiece), token(notation.token, path)],
+        changesSort(lang, term.term),
+        path,
+      ),
+      head: prec,
+      tail: TIGHTEST,
+    };
+  }
+
+  if (isInfixNotation(notation)) {
     const prec = precNum(notation.prec);
     const leftMin = notation.fixity === "infixl" ? prec : prec + 1;
     const rightMin = notation.fixity === "infixl" ? prec + 1 : prec;
@@ -778,6 +807,10 @@ function displayApplication(
         const [at, atPath] = peeled(lang, node, from);
 
         if (at.kind !== "app" || at.term !== combiner.name) {
+          if (!glueLeaf(at)) {
+            return false;
+          }
+
           leaves.push(display(printer, at, false, atPath));
           return true;
         }
@@ -792,6 +825,7 @@ function displayApplication(
           left === undefined ||
           last === undefined ||
           (last.kind === "app" && last.term === combiner.name) ||
+          !glueLeaf(last) ||
           !flatten(left, [...atPath, 0])
         ) {
           return false;
@@ -832,6 +866,18 @@ function displayApplication(
     head: binds ? APPLICATION_PRECEDENCE : TIGHTEST,
     tail: TIGHTEST,
   };
+}
+
+/**
+ * Whether the glue reader takes `term` back as one leaf of `Rxy`: a
+ * variable or a constant, never an applied notation — `x'` or `-x` glued
+ * would read as `x` and then a stray token.
+ */
+function glueLeaf(term: Term): boolean {
+  return (
+    term.kind === "variable" ||
+    (term.kind === "app" && term.args.length === 0)
+  );
 }
 
 /** The argument of a coercion node, or null when it is not one. */

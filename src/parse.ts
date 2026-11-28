@@ -18,6 +18,12 @@
  *   4. **Lints** — the closed set of post-parse checks
  *      (`parenthesize-binary-only`, `closed-sentences`).
  *
+ * and one notation MM0 cannot declare, `@syntax postfix` (`x'`), read in
+ * the precedence loop as an operator with no right operand: it applies to
+ * the expression so far when its precedence is at least the slot's, so
+ * `0'''` iterates and `¬x'` is `¬(x')` when `'` binds tighter than `¬`.
+ * Surface text only; engine text never has one.
+ *
  * Constructor application is MM0's own production, `expression(1024) →
  * FUNC expression(max){n}` — `S x`, `pair a b`, `succ (succ x)` — with
  * two surface-side supersets in front of it: a lexicon name applied to
@@ -38,7 +44,13 @@
 import { delimiterRules, isReachableChunk } from "./delimiters.js";
 import { type Diagnostic, diagnostic, type Span } from "./diagnostics.js";
 import { elaborate, remapSpan } from "./elab.js";
-import type { NotationInfo, Spec, TermInfo } from "./reader/spec.js";
+import {
+  isInfixNotation,
+  isPostfixNotation,
+  type NotationInfo,
+  type Spec,
+  type TermInfo,
+} from "./reader/spec.js";
 import type { Binder, TypeRef } from "./reader/statements.js";
 import { type Reading, Scanner, type ScanPoint, type Scope } from "./scan.js";
 import type { AppTerm, Term, VariableTerm } from "./term.js";
@@ -105,6 +117,11 @@ interface InfixEntry {
   readonly info: TermInfo;
   readonly prec: number;
   readonly fixity: "infixl" | "infixr";
+}
+
+interface PostfixEntry {
+  readonly info: TermInfo;
+  readonly prec: number;
 }
 
 export interface GeneralSlot {
@@ -216,6 +233,8 @@ export class SurfaceLanguage {
   readonly engineScanner: Scanner;
   readonly heads = new Map<string, HeadEntry>();
   readonly infixes = new Map<string, InfixEntry>();
+  /** `@syntax postfix` tokens: surface text only. */
+  readonly postfixes = new Map<string, PostfixEntry>();
   readonly closeOf = new Map<string, string>();
   readonly closers = new Set<string>();
   /** Per sort, its `@syntax juxtaposed` combiner — adjacency's meaning. */
@@ -238,8 +257,19 @@ export class SurfaceLanguage {
    * provable sorts is expected to.
    */
   readonly provableSort: string | null;
-  /** Per term, its last-declared notation — the canonical spelling. */
+  /**
+   * Per term, the notation display text writes it with — the canonical
+   * spelling: its last-declared `@syntax postfix` notation if it has one,
+   * since a surface notation is declared to be what a reader sees, and
+   * otherwise its last-declared notation.
+   */
   readonly canonical = new Map<string, NotationInfo>();
+  /**
+   * Per term, the notation engine text writes it with: its last-declared
+   * MM0 notation. A term with none, a postfix-only one among them, is
+   * written by name.
+   */
+  readonly engineCanonical = new Map<string, NotationInfo>();
   readonly coercionNames = new Set<string>();
   private readonly coercionPaths = new Map<
     string,
@@ -264,6 +294,11 @@ export class SurfaceLanguage {
             kind: "prefix",
             info,
             prec: notation.prec,
+          });
+        } else if (notation.fixity === "postfix") {
+          this.postfixes.set(notation.token, {
+            info,
+            prec: precNum(notation.prec),
           });
         } else if (typeof notation.prec === "number") {
           this.infixes.set(notation.token, {
@@ -309,25 +344,43 @@ export class SurfaceLanguage {
     // The canonical spelling is the last-declared notation the theory's
     // own delimiters can read back; a token a delimiter cuts through (`/\`
     // under `[x/t]`'s `/`) is dead — mm0.md forbids it — and only stands
-    // when nothing else does.
+    // when nothing else does. A postfix token is read by the surface
+    // delimiters alone, and outranks the MM0 notations in display.
     const rules = delimiterRules(spec.delimiters);
+    const surfaceRules = delimiterRules(spec.surfaceDelimiters);
     const readable = (notation: NotationInfo): boolean =>
       (notation.form === "simple"
         ? [notation.token]
         : notation.literals.flatMap((literal) =>
             literal.kind === "constant" ? [literal.token] : [],
           )
-      ).every((token) => isReachableChunk(token, rules));
-
-    for (const notation of spec.notations) {
-      const standing = this.canonical.get(notation.term);
+      ).every((token) =>
+        isReachableChunk(
+          token,
+          isPostfixNotation(notation) ? surfaceRules : rules,
+        ),
+      );
+    const choose = (
+      into: Map<string, NotationInfo>,
+      notation: NotationInfo,
+    ): void => {
+      const standing = into.get(notation.term);
 
       if (
         standing === undefined ||
-        readable(notation) ||
-        !readable(standing)
+        (isPostfixNotation(notation) && !isPostfixNotation(standing)) ||
+        (isPostfixNotation(notation) === isPostfixNotation(standing) &&
+          (readable(notation) || !readable(standing)))
       ) {
-        this.canonical.set(notation.term, notation);
+        into.set(notation.term, notation);
+      }
+    };
+
+    for (const notation of spec.notations) {
+      choose(this.canonical, notation);
+
+      if (!isPostfixNotation(notation)) {
+        choose(this.engineCanonical, notation);
       }
     }
 
@@ -336,11 +389,7 @@ export class SurfaceLanguage {
     // canonical one, Aufbau's rule everywhere else.
     for (const [sort, info] of this.juxtaposedOf) {
       for (const notation of spec.notations) {
-        if (
-          notation.term === info.name &&
-          notation.form === "simple" &&
-          notation.fixity !== "prefix"
-        ) {
+        if (notation.term === info.name && isInfixNotation(notation)) {
           const entry = this.infixes.get(notation.token);
 
           if (entry !== undefined) {
@@ -383,8 +432,7 @@ export class SurfaceLanguage {
       info !== undefined &&
       this.isProvableSort(info.returnSort) &&
       notation !== undefined &&
-      notation.form === "simple" &&
-      notation.fixity !== "prefix" &&
+      isInfixNotation(notation) &&
       info.binders.length === 2 &&
       info.binders.every(
         (binder) =>
@@ -944,6 +992,32 @@ class Parse {
       }
 
       const reading = point.readings.find((r) => r.kind === "token");
+      const postfix =
+        reading !== undefined && reading.kind === "token"
+          ? this.lang.postfixes.get(reading.token)
+          : undefined;
+
+      if (
+        reading !== undefined &&
+        postfix !== undefined &&
+        this.mode !== "engine"
+      ) {
+        if (postfix.prec < min) {
+          return left;
+        }
+
+        const end = point.start + reading.length;
+        const applied = this.applyPostfix(left, postfix, reading.token, end);
+
+        if (applied === null) {
+          return null;
+        }
+
+        this.position = end;
+        left = applied;
+        continue;
+      }
+
       const entry =
         reading !== undefined && reading.kind === "token"
           ? this.lang.infixes.get(reading.token)
@@ -998,6 +1072,36 @@ class Parse {
         token: reading.token,
       } satisfies AppTerm;
     }
+  }
+
+  /** `left` as a postfix notation's operand: `x` under `'` is `x'`. */
+  private applyPostfix(
+    left: Term,
+    entry: PostfixEntry,
+    token: string,
+    end: number,
+  ): Term | null {
+    const operand = this.coerceOrReport(
+      left,
+      binderSort(entry.info.binders[0]),
+    );
+
+    if (operand === null) {
+      return null;
+    }
+
+    return {
+      kind: "app",
+      term: entry.info.name,
+      args: [operand],
+      bindings: entry.info.bindings,
+      sort: entry.info.returnSort,
+      span: { start: left.span.start, end },
+      grouped: false,
+      fixity: "postfix",
+      prec: entry.prec,
+      token,
+    };
   }
 
   /**
@@ -1825,9 +1929,11 @@ class Parse {
 
       const head = this.lang.heads.get(reading.token);
 
+      // A constant, declared either way: `notation zero: tm = ($0$:max)` or
+      // `prefix zero: $0$ prec max`.
       if (
-        head?.kind === "general" &&
-        head.parts.length === 0 &&
+        head !== undefined &&
+        (head.kind === "prefix" || head.parts.length === 0) &&
         head.info.binders.length === 0 &&
         this.lang.coerce(head.info.returnSort, target) !== null
       ) {
@@ -1842,7 +1948,7 @@ class Parse {
             sort: head.info.returnSort,
             span: { start: point.start, end: this.position },
             grouped: false,
-            fixity: "general",
+            fixity: head.kind === "prefix" ? "prefix" : "general",
             prec: null,
             token: reading.token,
           },

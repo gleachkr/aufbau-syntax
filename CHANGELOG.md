@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+**`@syntax postfix`.** `--| @syntax postfix $'$ prec 1000`, on the term it
+writes, declares a notation written after its one argument — Open Logic's successor, `x'`,
+`0'''`, `(x + y)'` — which MM0 cannot: a notation's first literal must be
+a constant. Surface only: it is a `simple` notation of the new fixity
+**`"postfix"`** in `Spec.notations` (declaration order), read by the
+precedence loop at its precedence, iterated, and written by display, but
+engine-mode input refuses it and engine text spells the term by its MM0
+notation or its name. **`SurfaceLanguage.canonical` is now display's
+spelling**, a term's postfix notation where it has one, and the new
+**`engineCanonical`** is the engine's; **`Fixity` gains `"postfix"`**, so
+a consumer that read `fixity !== "prefix"` as infix must now say infix
+(`isInfixNotation`, exported beside `isPostfixNotation`). New diagnostics `syntax_bad_postfix`,
+`postfix_target` and `postfix_arity`. The annotation reference's
+attachment table now lists `forbid`, which was always refused anywhere but
+a two-place infix term. `tests/postfix.test.ts` covers reading, precedence against
+prefix and infix, printing, and the compiler reading the engine text; the
+round-trip test gains the Open Logic arithmetic fixture and a spec that
+sets postfixes beside infixes of their own precedence.
+
+**Glued constants.** A juxtaposed argument may now be a constant declared
+by a nullary `prefix` notation (`prefix zero: $0$ prec max`), as it could
+be one declared by a general notation, so `R00` reads back as it prints;
+and display glues only a variable or a constant onto a name, never an
+applied notation, which the glue reader would stop short of (`Rx'y` read
+`R(x)` and then a stray `'`).
+
 **Holes and named unknowns.** The reader takes the engine's `@hole` and
 `@unknown` sort annotations (Aufbau 0.0.20) onto **`SortInfo.hole` and
 `SortInfo.unknownPrefix`**, with the engine's checks: one token each, once

@@ -69,6 +69,44 @@ term ex {x: var} (p: wff x): wff;
 notation ex (x: var) (p: wff x): wff = ($∃$:50) x p;
 `;
 
+/**
+ * Postfix operators beside infixes of their own precedence — `'` with a
+ * left-associative `+`, `!` with a right-associative `^` — prefixes binding
+ * tighter and looser than them, and predicate arguments glued (`Rxy`),
+ * which a postfix operand must not be.
+ */
+const POSTFIX_SPEC = `
+--| @syntax delimiter $ ( ) , ' ! ~ - + ^ * R x y 0 $
+--| @syntax brackets ( )
+delimiter $ ( ) , $;
+provable sort wff;
+--| @vars x y
+sort tm;
+term zero: tm;
+prefix zero: $0$ prec max;
+--| @syntax postfix $'$ prec 50
+term suc (n: tm): tm;
+--| @syntax postfix $!$ prec 55
+term fac (n: tm): tm;
+term inv (n: tm): tm;
+prefix inv: $~$ prec 40;
+term neg (n: tm): tm;
+prefix neg: $-$ prec 60;
+term add (a b: tm): tm;
+infixl add: $+$ prec 50;
+term pow (a b: tm): tm;
+infixr pow: $^$ prec 55;
+term mul (a b: tm): tm;
+infixl mul: $*$ prec 70;
+sort seq;
+term t2s (t: tm): seq;
+coercion t2s: tm > seq;
+--| @syntax juxtaposed
+term cat (s t: seq): seq;
+infixl cat: $,$ prec 10;
+term R (s: seq): wff;
+`;
+
 function specFile(name: string): string {
   return readFileSync(
     new URL(`../specs/${name}.mm0`, import.meta.url).pathname,
@@ -81,6 +119,14 @@ const SOURCES: readonly (readonly [string, string])[] = [
   ["forallx-calgary-2019", specFile("forallx-calgary-2019")],
   ["forallx-magnus", specFile("forallx-magnus")],
   ["names without letter delimiters", NAMES_SPEC],
+  ["postfix beside infixes", POSTFIX_SPEC],
+  [
+    "arithmetic",
+    readFileSync(
+      new URL("./fixtures/arithmetic.mm0", import.meta.url).pathname,
+      "utf8",
+    ),
+  ],
   [
     "signed rows",
     readFileSync(

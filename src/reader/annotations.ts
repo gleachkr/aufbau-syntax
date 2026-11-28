@@ -18,6 +18,10 @@
  *     `theorem`;
  *   - `alias` attaches to an `axiom` or a `theorem` (the names a proof may
  *     cite it by, since the engine's identifiers are ASCII);
+ *   - `forbid` attaches to a two-place term with an infix notation (the
+ *     unbracketed operands that connective refuses);
+ *   - `postfix` attaches to a one-place term (a notation written after its
+ *     argument, which MM0 cannot declare);
  *   - everything else is spec-wide and may sit on any statement.
  *
  * The lexicon itself needs no `@syntax` at all: letters are ordinary term
@@ -130,6 +134,18 @@ export type SyntaxAnnotation =
     }
   | {
       /**
+       * `@syntax postfix $'$ prec 1000`, on the term it writes — a
+       * notation MM0 cannot declare, written after its one argument (`x'`,
+       * `0'''`, `(x+y)'`). Surface only: student text reads it and display
+       * writes it, but engine text spells the term by its MM0 notation or
+       * its name.
+       */
+      readonly kind: "postfix";
+      readonly prec: number | "max";
+      readonly token: string;
+    }
+  | {
+      /**
        * `@syntax forbid chain mix nest` — which unbracketed operands this
        * connective refuses. Unlisted permits, so an unmarked term refuses
        * nothing, which is the ordinary reading.
@@ -186,6 +202,8 @@ const TEMPLATES: Record<string, string> = {
   syntax_bad_template_element: "cannot read template element {element}",
   syntax_bad_role: "@syntax role wants one role name",
   syntax_bad_alias: "@syntax alias wants one or more names",
+  syntax_bad_postfix:
+    "@syntax postfix wants: postfix $<token>$ prec <precedence>",
 };
 
 function fail(
@@ -292,6 +310,9 @@ function parseTemplate(
 }
 
 const ELAB = /^\$(.*?)\$\s*=>\s*\$(.*?)\$\s*(input-only)?\s*$/s;
+
+/** `$<token>$ prec <n|max>`: the tail of MM0's own `prefix` statement. */
+const POSTFIX = /^\$\s*(\S+)\s*\$\s*prec\s+(\d+|max)\s*$/;
 
 /** `$ … $`, or `$ left… $ $ right… $` — MM0's own two shapes. */
 const DELIMITER = /^\$([^$]*)\$(?:\s*\$([^$]*)\$)?\s*$/;
@@ -469,6 +490,20 @@ export function parseSyntaxAnnotation(
       }
 
       return ok({ kind: "role", role });
+    }
+
+    case "postfix": {
+      const match = POSTFIX.exec(rest.slice("postfix".length).trim());
+
+      if (match === null) {
+        return fail("syntax_bad_postfix", {}, span);
+      }
+
+      return ok({
+        kind: "postfix",
+        prec: match[2] === "max" ? "max" : Number(match[2]),
+        token: match[1] ?? "",
+      });
     }
 
     case "alias": {
