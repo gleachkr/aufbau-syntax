@@ -1,13 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type {
-  MathString,
-  ParseResult,
-  Spec,
-  SurfaceLanguage,
-  Term,
-} from "../../src/index";
-import { printTerm, statementScope } from "../../src/index";
+import type { MathString, ParseResult, Spec, Term } from "../../src/index";
+import { printTerm, SurfaceLanguage, statementScope } from "../../src/index";
 
 /**
  * The MM0 corpus under `tests/fixtures/mm0/`: reference files from the
@@ -124,7 +118,7 @@ export function readCorpusFormula(
 
 /** A term's tree with spans and printing hints dropped: what it *is*. */
 export function shape(term: Term): string {
-  if (term.kind === "variable") {
+  if (term.kind !== "app") {
     return term.name;
   }
 
@@ -136,7 +130,10 @@ export function shape(term: Term): string {
 /**
  * The file as a statement-only specification the compiler can take with
  * an empty proof script: every `theorem` becomes an `axiom` (same
- * statement, no proof owed) and every bodyless `def` a `term`. With
+ * statement, no proof owed) and every bodyless `def` a `term`. The
+ * verifier's `input` and `output` statements are dropped: the engine
+ * refuses them (since Aufbau 0.0.20, as mm0-c does), the MMB holds no
+ * record of one, and this library still reads them as mm0.md has them. With
  * `rewrite`, each math string is replaced by the text `rewrite` returns
  * for it — the library's engine-mode printing, for the identity check —
  * and the two spellings compile to the same bytes exactly when the
@@ -159,6 +156,14 @@ export function axiomized(
     if (statement.kind === "def" && statement.definiens === null) {
       const at = keywordAt(source, statement.span.start);
       edits.push({ start: at, end: at + "def".length, text: "term" });
+    }
+
+    if (statement.kind === "input" || statement.kind === "output") {
+      edits.push({
+        start: keywordAt(source, statement.span.start),
+        end: statement.span.end,
+        text: "",
+      });
     }
   }
 
@@ -215,12 +220,39 @@ function keywordAt(source: string, from: number): number {
   }
 }
 
-/** The engine-mode spelling of a formula the library read, or null. */
+/**
+ * A formula's engine-mode spelling, or null where the library cannot read
+ * it. It is read with the whole file's language and printed with the
+ * notations declared above it: a math string may use a token only once
+ * its notation is declared, and a file may give a term its notation after
+ * statements that write the term by name (`emp`, later spelled `_`).
+ */
 export function enginePrinting(
-  lang: SurfaceLanguage,
-  formula: CorpusFormula,
-): string | null {
-  const result = readCorpusFormula(lang, formula);
+  spec: Spec,
+): (formula: CorpusFormula) => string | null {
+  const lang = new SurfaceLanguage(spec);
+  const printers = new Map<number, SurfaceLanguage>();
 
-  return result.ok ? printTerm(lang, result.term, "engine") : null;
+  return (formula) => {
+    const result = readCorpusFormula(lang, formula);
+
+    if (!result.ok) {
+      return null;
+    }
+
+    const notations = spec.notations.filter(
+      (notation) => notation.span.end <= formula.math.span.start,
+    );
+    let printer = printers.get(notations.length);
+
+    if (printer === undefined) {
+      printer =
+        notations.length === spec.notations.length
+          ? lang
+          : new SurfaceLanguage({ ...spec, notations });
+      printers.set(notations.length, printer);
+    }
+
+    return printTerm(printer, result.term, "engine");
+  };
 }

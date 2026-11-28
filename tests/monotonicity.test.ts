@@ -50,7 +50,7 @@ async function specSource(name: SpecName): Promise<string> {
 
 /** As in the surface corpus: coercion wrappers elided, everything else literal. */
 function sexpr(term: Term, coercions: ReadonlySet<string>): string {
-  if (term.kind === "variable") {
+  if (term.kind !== "app") {
     return term.name;
   }
 

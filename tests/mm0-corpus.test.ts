@@ -103,7 +103,6 @@ describe("the Aufbau compiler reads the corpus the way this library does", () =>
     test(`${name}: identical MMB from the original and the reprinted text`, () => {
       const source = corpusSource(name);
       const { spec } = parseSpec(source);
-      const lang = new SurfaceLanguage(spec);
 
       const original = compiler.compile(axiomized(source, spec), "");
 
@@ -114,7 +113,7 @@ describe("the Aufbau compiler reads the corpus the way this library does", () =>
       ).toBe("ok");
 
       const reprinted = compiler.compile(
-        axiomized(source, spec, (formula) => enginePrinting(lang, formula)),
+        axiomized(source, spec, enginePrinting(spec)),
         "",
       );
 

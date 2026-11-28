@@ -40,6 +40,12 @@ import {
 
 export interface SortInfo {
   readonly foreignAnnotations: readonly Annotation[];
+  /**
+   * The sort's hole token, read from the engine's own `@hole` annotation
+   * (which stays in `foreignAnnotations`): each occurrence in a proof line
+   * is a fresh hole of this sort. Null without one.
+   */
+  readonly hole: string | null;
   readonly modifiers: readonly string[];
   readonly name: string;
   readonly roles: readonly string[];
@@ -52,6 +58,13 @@ export interface SortInfo {
    * out of the quantifiers' binder sorts, not from here.
    */
   readonly vars: readonly string[];
+  /**
+   * The prefix of the sort's named unknowns, read from the engine's own
+   * `@unknown` annotation (which stays in `foreignAnnotations`): a token
+   * the prefix starts and is longer than (`?a`) is a named unknown of this
+   * sort, one expression across the lines of a proof. Null without one.
+   */
+  readonly unknownPrefix: string | null;
 }
 
 export interface TermInfo {
@@ -280,6 +293,21 @@ const TEMPLATES: Record<string, string> = {
   elided_duplicate: "sort {sort} already has an elided term",
   vars_term_conflict:
     "@vars token {token} is also a declared term; a name can be only one",
+  hole_invalid: "@hole expects exactly one token",
+  hole_duplicate: "a sort may carry only one @hole",
+  hole_token_shared: "@hole token {token} is already the hole of sort {sort}",
+  hole_token_taken:
+    "@hole token {token} already has a meaning; a hole token can mean nothing else",
+  unknown_invalid: "@unknown expects exactly one token",
+  unknown_duplicate: "a sort may carry only one @unknown",
+  unknown_prefix_shared:
+    "@unknown prefix {prefix} is already the prefix of sort {sort}",
+  unknown_prefix_delimited:
+    "the delimiters split the @unknown prefix {prefix}, so no named unknown can be read",
+  unknown_prefix_surface_delimited:
+    "the surface delimiters split the @unknown prefix {prefix}, so a named unknown reads only in engine text",
+  unknown_prefix_collision:
+    "{token} starts with the @unknown prefix {prefix}, so it would read as a named unknown; no other token may start with it",
   role_target: "@syntax role must sit on a sort, a term, or a rule",
   alias_target: "@syntax alias must sit on an axiom or a theorem",
   alias_is_rule_name:
@@ -501,6 +529,161 @@ function reportDeadTokens(spec: Spec, diagnostics: Diagnostic[]): void {
       span,
       "warning",
     );
+  }
+}
+
+/**
+ * The one token a sort's `@hole` or `@unknown` annotation names, or null
+ * without one. The engine refuses a second annotation on the sort, and one
+ * that names no token or several; so does this.
+ */
+function sortToken(
+  foreign: readonly Annotation[],
+  tag: "@hole" | "@unknown",
+  id: "hole" | "unknown",
+  diagnostics: Diagnostic[],
+): string | null {
+  let found: string | null = null;
+  let seen = false;
+
+  for (const annotation of foreign) {
+    const words = annotation.text.trim().split(/\s+/);
+
+    if (words[0] !== tag) {
+      continue;
+    }
+
+    if (seen) {
+      report(diagnostics, `${id}_duplicate`, {}, annotation.span);
+      continue;
+    }
+
+    seen = true;
+
+    if (words.length !== 2 || words[1] === undefined) {
+      report(diagnostics, `${id}_invalid`, {}, annotation.span);
+      continue;
+    }
+
+    found = words[1];
+  }
+
+  return found;
+}
+
+/**
+ * Hole tokens and `@unknown` prefixes against the rest of the vocabulary,
+ * as the engine checks them: a hole token means nothing else, a prefix
+ * belongs to one sort and survives the delimiters whole, and no other
+ * token starts with a prefix — so a token is a hole, a named unknown, or
+ * neither, wherever it stands. A `@vars` token may equal a prefix, which
+ * then names no unknown, as the engine has it; and a sort's hole token may
+ * be its own prefix (`?` for both).
+ */
+function checkHoles(spec: Spec, diagnostics: Diagnostic[]): void {
+  const holes = new Map<string, string>();
+  const prefixes = new Map<string, string>();
+
+  for (const sort of spec.sorts.values()) {
+    if (sort.hole !== null) {
+      const other = holes.get(sort.hole);
+
+      if (other === undefined) {
+        holes.set(sort.hole, sort.name);
+      } else {
+        report(
+          diagnostics,
+          "hole_token_shared",
+          { sort: other, token: sort.hole },
+          sort.span,
+        );
+      }
+    }
+
+    if (sort.unknownPrefix !== null) {
+      const prefix = sort.unknownPrefix;
+      const other = prefixes.get(prefix);
+
+      if (other === undefined) {
+        prefixes.set(prefix, sort.name);
+      } else {
+        report(
+          diagnostics,
+          "unknown_prefix_shared",
+          { prefix, sort: other },
+          sort.span,
+        );
+      }
+
+      // The engine refuses a prefix its own delimiters split; one only the
+      // surface set splits is the theory's to keep, readable as engine text.
+      if (!isReachableChunk(prefix, delimiterRules(spec.delimiters))) {
+        report(
+          diagnostics,
+          "unknown_prefix_delimited",
+          { prefix },
+          sort.span,
+        );
+      } else if (
+        !isReachableChunk(prefix, delimiterRules(spec.surfaceDelimiters))
+      ) {
+        report(
+          diagnostics,
+          "unknown_prefix_surface_delimited",
+          { prefix },
+          sort.span,
+          "warning",
+        );
+      }
+    }
+  }
+
+  if (holes.size === 0 && prefixes.size === 0) {
+    return;
+  }
+
+  const { names, tokens } = surfaceVocabulary(spec);
+
+  for (const [token, sort] of holes) {
+    const own = prefixes.get(token);
+
+    if (
+      names.has(token) ||
+      tokens.has(token) ||
+      (own !== undefined && own !== sort) ||
+      [...prefixes.keys()].some(
+        (prefix) => token.length > prefix.length && token.startsWith(prefix),
+      )
+    ) {
+      report(
+        diagnostics,
+        "hole_token_taken",
+        { token },
+        spec.sorts.get(sort)?.span ?? { end: 0, start: 0 },
+      );
+    }
+  }
+
+  for (const [prefix, sort] of prefixes) {
+    const span = spec.sorts.get(sort)?.span ?? { end: 0, start: 0 };
+    const taken = [
+      ...[...names].flatMap(([name, ref]) =>
+        name.startsWith(prefix) &&
+        (ref.kind === "term" || name.length > prefix.length)
+          ? [name]
+          : [],
+      ),
+      ...[...tokens].filter((token) => token.startsWith(prefix)),
+    ];
+
+    for (const token of new Set(taken)) {
+      report(
+        diagnostics,
+        "unknown_prefix_collision",
+        { prefix, token },
+        span,
+      );
+    }
   }
 }
 
@@ -752,10 +935,17 @@ export function parseSpec(source: string): SpecParse {
 
         sorts.set(statement.name, {
           foreignAnnotations: foreign,
+          hole: sortToken(foreign, "@hole", "hole", diagnostics),
           modifiers: statement.modifiers,
           name: statement.name,
           roles: [],
           span: statement.span,
+          unknownPrefix: sortToken(
+            foreign,
+            "@unknown",
+            "unknown",
+            diagnostics,
+          ),
           vars,
         });
         break;
@@ -1430,6 +1620,7 @@ export function parseSpec(source: string): SpecParse {
   reportDeadTokens(spec, diagnostics);
   checkSurfaceDelimiters(spec, surfaceDeclarations, diagnostics);
   checkElabLiterals(spec, diagnostics);
+  checkHoles(spec, diagnostics);
 
   return { diagnostics, spec };
 }

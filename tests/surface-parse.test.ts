@@ -41,7 +41,7 @@ const propReady = load("carnap-prop");
  * are systematic and would bury what a case is about.
  */
 function sexpr(term: Term, coercions: ReadonlySet<string>): string {
-  if (term.kind === "variable") {
+  if (term.kind !== "app") {
     return term.name;
   }
 

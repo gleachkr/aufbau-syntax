@@ -30,10 +30,11 @@ One spec file per textbook system; no code per system.
    input/output) and `--|` annotations into a `Spec`.
    `@syntax` annotations are understood structurally; all others
    (`@congr`, `@rewrite`, …) pass through as data — except `@vars`,
-   `@fallback`, `@acui` and `@relation`, which are read *and* passed
-   through: the engine's variable pools are the surface lexicon's
-   variables, and the rest are what a consumer needs to compare terms and
-   cite rules as the engine does.
+   `@fallback`, `@acui`, `@relation`, `@hole` and `@unknown`, which are
+   read *and* passed through: the engine's variable pools are the surface
+   lexicon's variables, its holes and named unknowns what a proof line
+   may leave open, and the rest are what a consumer needs to compare terms
+   and cite rules as the engine does.
 2. **Scanner** — segment, then classify. Chunk boundaries come from the
    declared delimiter set alone (MM0's own tokenizer rule, generalized so
    that a delimiter may be any string — `∧`, `<->` — where the engine's

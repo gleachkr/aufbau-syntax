@@ -141,7 +141,7 @@ function essence(lang: SurfaceLanguage, term: Term): string {
     }
   }
 
-  if (term.kind === "variable") {
+  if (term.kind !== "app") {
     return term.name;
   }
 

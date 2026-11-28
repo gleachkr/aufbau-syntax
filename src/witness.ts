@@ -308,6 +308,10 @@ export class Opening {
   }
 
   private fromTerm(term: Term, values: ReadonlyMap<string, Sym>): Sym {
+    if (term.kind === "hole") {
+      return { kind: "fixed", node: this.n.intern(term) };
+    }
+
     if (term.kind === "variable") {
       return (
         values.get(term.name) ?? {

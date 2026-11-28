@@ -36,7 +36,7 @@ function assertion(lang: SurfaceLanguage, name: string): AssertStatement {
 }
 
 function shape(term: Term): string {
-  return term.kind === "variable"
+  return term.kind !== "app"
     ? term.name
     : term.args.length === 0
       ? term.term

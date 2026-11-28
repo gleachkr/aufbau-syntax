@@ -50,6 +50,7 @@ const TEMPLATES: Record<string, string> = {
   expected_formula_found: "Expected a formula but found “{token}”.",
   unexpected_token: "Unexpected “{token}”.",
   expected_variable: "Expected a variable after the quantifier.",
+  hole_not_allowed: "“{token}” is a hole, and holes are not read here.",
   expected_bracket: "Expected “{bracket}”.",
   chain_refused:
     "“{operator}” cannot be repeated without parentheses; group it.",
@@ -667,10 +668,16 @@ export class SurfaceLanguage {
    * can be read at all. Without it, `theorem mp (a b: wff)` has its
    * metavariables silently reinterpreted (or, more happily, refused) by a
    * lexicon that has never heard of them. See {@link Scope}.
+   *
+   * `holes: true` reads the theory's holes, as the engine does in a proof
+   * line: a sort's `@hole` token and its `@unknown` names (`?a`), each a
+   * {@link HoleTerm}. Off by default, since a theory's own statements
+   * hold none, and a hole there is refused.
    */
   parse(
     text: string,
     options: {
+      readonly holes?: boolean;
       readonly lints?: boolean;
       readonly mode?: ParseMode;
       readonly scope?: Scope;
@@ -681,6 +688,7 @@ export class SurfaceLanguage {
     const lints = options.lints ?? mode === "surface";
     const sort = options.sort ?? this.provableSort;
     const scope = options.scope ?? EMPTY_SCOPE;
+    const holes = options.holes ?? false;
 
     if (mode === "engine") {
       return new Parse(
@@ -691,6 +699,7 @@ export class SurfaceLanguage {
         sort,
         scope,
         mode,
+        holes,
       ).run();
     }
 
@@ -703,6 +712,7 @@ export class SurfaceLanguage {
         sort,
         scope,
         mode,
+        holes,
       ).run();
     }
 
@@ -717,6 +727,7 @@ export class SurfaceLanguage {
       sort,
       scope,
       mode,
+      holes,
     ).run();
     const diagnostics = result.diagnostics.map((diag) => ({
       ...diag,
@@ -728,13 +739,13 @@ export class SurfaceLanguage {
     }
 
     const remapTerm = (term: Term): Term =>
-      term.kind === "variable"
-        ? { ...term, span: remapSpan(elaborated.origin, term.span) }
-        : {
+      term.kind === "app"
+        ? {
             ...term,
             span: remapSpan(elaborated.origin, term.span),
             args: term.args.map(remapTerm),
-          };
+          }
+        : { ...term, span: remapSpan(elaborated.origin, term.span) };
 
     return { ok: true, term: remapTerm(result.term), diagnostics };
   }
@@ -763,6 +774,8 @@ class Parse {
     private readonly scope: Scope,
     /** Engine text writes every operator, so the adjacency arc is off. */
     private readonly mode: ParseMode,
+    /** Whether a hole token or a named unknown reads as a hole. */
+    private readonly holes: boolean,
   ) {}
 
   /** The scan point at `position`, classified in this parse's scope. */
@@ -792,9 +805,9 @@ class Parse {
           const token =
             reading === undefined
               ? (this.text[point.start] ?? "")
-              : reading.kind === "token"
-                ? reading.token
-                : reading.name;
+              : reading.kind === "name"
+                ? reading.name
+                : reading.token;
 
           this.report(
             "unexpected_token",
@@ -1130,7 +1143,11 @@ class Parse {
 
     const reading = point.readings[0];
     const token =
-      reading?.kind === "token" ? reading.token : (reading?.name ?? "");
+      reading === undefined
+        ? ""
+        : reading.kind === "name"
+          ? reading.name
+          : reading.token;
 
     return this.report(
       "expected_formula_found",
@@ -1143,7 +1160,7 @@ class Parse {
   }
 
   private isViablePrimary(reading: Reading): boolean {
-    if (reading.kind === "name") {
+    if (reading.kind === "name" || reading.kind === "hole") {
       return true;
     }
 
@@ -1160,6 +1177,29 @@ class Parse {
   ): Term | null {
     if (reading.kind === "name") {
       return this.parseName(start, reading, min);
+    }
+
+    if (reading.kind === "hole") {
+      const span = { start, end: start + reading.length };
+
+      if (!this.holes) {
+        return this.report(
+          "hole_not_allowed",
+          { token: reading.token },
+          span,
+        );
+      }
+
+      this.position = span.end;
+
+      return {
+        grouped: false,
+        kind: "hole",
+        name: reading.token,
+        named: reading.named,
+        sort: reading.sort,
+        span,
+      };
     }
 
     const close = this.lang.closeOf.get(reading.token);
@@ -1825,6 +1865,11 @@ class Parse {
     const scoped = new Set(this.scope.keys());
 
     walkTerm(term, (node, bound) => {
+      // A hole is a part still to be written, which no convention refuses.
+      if (node.kind === "hole") {
+        return;
+      }
+
       if (node.kind === "variable") {
         if (
           lints.includes("distinct-binders") &&

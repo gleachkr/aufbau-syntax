@@ -172,7 +172,7 @@ const magnusReady = (async (): Promise<{
 
 /** A term as a compact s-expression, coercion wrappers elided. */
 function sexpr(term: Term, lang: SurfaceLanguage): string {
-  if (term.kind === "variable") {
+  if (term.kind !== "app") {
     return term.name;
   }
 

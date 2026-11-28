@@ -195,7 +195,8 @@ function grouped(printer: Printer, inner: string): string {
 function engine(printer: Printer, term: Term): string {
   const { lang } = printer;
 
-  if (term.kind === "variable") {
+  // A variable, or a hole: both are written as their name.
+  if (term.kind !== "app") {
     return term.name;
   }
 
@@ -274,7 +275,7 @@ function engineOperand(printer: Printer, term: Term | undefined): string {
   const rendered = engine(printer, term);
   const bearer = lang.uncoerced(term);
   const bare =
-    bearer.kind === "variable" ||
+    bearer.kind !== "app" ||
     (bearer.kind === "app" &&
       bearer.args.length === 0 &&
       lang.canonical.get(bearer.term) === undefined) ||
@@ -512,7 +513,7 @@ function display(
 ): Printed {
   const { lang } = printer;
 
-  if (term.kind === "variable") {
+  if (term.kind !== "app") {
     return atom(laid(term.name, path, "name"));
   }
 

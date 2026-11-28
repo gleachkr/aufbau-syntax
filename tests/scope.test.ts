@@ -27,7 +27,7 @@ async function calgary(): Promise<{ language: SurfaceLanguage; spec: Spec }> {
 const ready = calgary();
 
 function sexpr(term: Term, coercions: ReadonlySet<string>): string {
-  if (term.kind === "variable") {
+  if (term.kind !== "app") {
     return term.name;
   }
 

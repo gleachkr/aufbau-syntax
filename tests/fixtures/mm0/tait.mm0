@@ -178,13 +178,18 @@ axiom Q_congr (a b: obj): $ a = b $ > $ Q a ↔ Q b $;
 axiom R_congr (a b c d: obj):
   $ a = b $ > $ c = d $ > $ R a c ↔ R b d $;
 
+--| @congr
+axiom sb_f_congr {x: obj} (t1 t2: obj x) (p1 p2: wff x):
+  $ t1 = t2 $ > $ p1 ↔ p2 $ >
+  $ [x/t1] p1 ↔ [x/t2] p2 $;
+
 -- Alpha-renaming rules used by @freshen when a context contains the same
 -- bound variable a quantifier rule is trying to bind.
 --| @alpha x y
-axiom all_alpha {x y: obj} (p: wff x y):
+axiom all_alpha {x y: obj} (p: wff x):
   $ ∀ x p ↔ ∀ y ([x/y] p) $;
 --| @alpha x y
-axiom ex_alpha {x y: obj} (p: wff x y):
+axiom ex_alpha {x y: obj} (p: wff x):
   $ ∃ x p ↔ ∃ y ([x/y] p) $;
 
 -- Substitution pushed through the syntactic operators, so the @rewrite
@@ -250,8 +255,8 @@ axiom ax (d: ctx) (a: wff): $ ⊢ a , (¬ a) , d $;
 -- enrolled `@auto eager`: tried first, committed to once applied, and exempt
 -- from the depth budget. Priority 1 = the non-branching (alpha) ladder,
 -- priority 2 = the branching (beta) rules `rand`/`rbi` — the classic tableau
--- discipline. `rex` (contraction, a genuine witness choice) stays plain
--- `@auto backward`; `ax`/`rall` stay un-enrolled (tried first anyway).
+-- discipline. `rex` (contraction, a genuine witness choice), `ax` and `rall`
+-- stay unannotated.
 
 -- Disjunction: ⊢ Γ, a, b  ⟹  ⊢ Γ, a ∨ b.
 --| @auto eager
@@ -287,9 +292,7 @@ axiom rall (d: ctx) {x: obj} (p: wff x):
 -- from it — the open-backward-generation path, exactly as euclid's `ex_intro`.
 --| @view {x: obj} (d: ctx x) (t: obj x) (p: wff x) (q: wff): $ ⊢ q , (∃ x p) , d $ > $ ⊢ (∃ x p) , d $
 --| @recover t q p x
---| @freshen d x
---| @auto backward
-axiom rex (d: ctx) {x: obj} (p: wff x) (t: obj):
+axiom rex {x: obj} (d: ctx x) (p: wff x) (t: obj x):
   $ ⊢ [x/t] p , (∃ x p) , d $ > $ ⊢ (∃ x p) , d $;
 
 -- ------------------------------------------------------------

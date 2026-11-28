@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+**Holes and named unknowns.** The reader takes the engine's `@hole` and
+`@unknown` sort annotations (Aufbau 0.0.20) onto **`SortInfo.hole` and
+`SortInfo.unknownPrefix`**, with the engine's checks: one token each, once
+per sort, owned by one sort, a prefix the theory's delimiters keep whole
+(the surface set only warns), a hole
+token that means nothing else, and no other token starting with a prefix.
+`parse(text, { holes: true })` reads a hole token or a named unknown
+(`?a`, by the longest prefix it is longer than) as a leaf of its sort,
+**a new `Term` kind, `HoleTerm`** (`kind: "hole"`, `name`, `named`,
+`sort`), which a walk over terms must now handle; without the option one
+is refused as `hole_not_allowed`. A hole prints as its name, normalizes
+to itself, and keys apart from a variable; `freeVariables`, `variables`,
+`substitute` and the lints pass it by. `tests/holes.test.ts` has the
+engine solve a proof's named unknowns from its lines as written and as
+this library reprints them, and get the same values.
+
+**Aufbau 0.0.20.** The development compiler is 0.0.20, and the corpus is
+copied again from its tree, with the four new named theories and each
+`import` spliced in. The compile check drops `input` and `output`
+statements, which the engine now refuses as mm0-c does (the reader still
+reads them, as mm0.md has them), and reprints each math string with the
+notations declared above it, since a file may give a term its token after
+statements that write the term by name. `martin_lof`'s one known
+disagreement with the engine is gone: 0.0.20 compares through definitions
+without a search, as this library does.
+
 **Binding follows MM0's dependencies.** A `{x}` binder binds only when the
 return sort does not depend on x, and binds in exactly the arguments whose
 types depend on x, as mm0.md's free-variable rule reads a term. Before,

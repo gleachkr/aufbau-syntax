@@ -31,13 +31,8 @@ import { seeded, termGenerator } from "./helpers/terms";
  * other term that happened to get its key. Some of each pair's variables
  * are regular, depending on some of the bound ones, so the dependency
  * checks are tried both ways. Carnap's theories and the corpus agree
- * exactly, but for the pairs a theory lists as `known`, which must still
- * turn up.
+ * exactly.
  */
-
-/** The one pair the engine's semantic search decides (see `martin_lof` below). */
-const KNOWN_MARTIN_LOF =
-  "we accept at tm: id_sym (Id (Π ih : Bool . Nat) (suc_fn) (⟦ n / w ⟧ p)) (w) (transport (Id (Nat) (false) (zero)) x (Π m : Nat . Nat) (false) (true) (n) (w)) (m)  vs  J u v q (Id (Π ih : Bool . Nat) (λ k : Nat . (suc (k))) (p)) (Id (Id (Π ih : Bool . Nat) (λ k : Nat . (suc (k))) (p)) (v) (u)) (refl (Id (Π ih : Bool . Nat) (λ k : Nat . (suc (k))) (p)) (u)) (w) ((J x y q (Id (Nat) (false) (zero)) (Π z : (Π m : Nat . Nat) . ([ x / y ] (Π m : Nat . Nat))) (λ z : (Π m : Nat . Nat) . z) (false) (true) (n)) · w) (m)";
 
 const CARNAP = new URL("./fixtures/carnap/", import.meta.url).pathname;
 
@@ -45,8 +40,6 @@ interface Theory {
   readonly name: string;
   /** Its files, joined in order: a Carnap system can be a base and fragments. */
   readonly parts: readonly string[];
-  /** Disagreements that are understood, as the test prints them. */
-  readonly known?: readonly string[];
 }
 
 const THEORIES: readonly Theory[] = [
@@ -91,6 +84,7 @@ const THEORIES: readonly Theory[] = [
     "hoare",
     "leibniz",
     "mac_lane",
+    "martin_lof",
     "mltt",
     "peano",
     "pratt",
@@ -104,18 +98,6 @@ const THEORIES: readonly Theory[] = [
     "zermelo",
     "zermelo_hilbert",
   ].map((name) => ({ name, parts: [`${CORPUS_DIR}/${name}.mm0`] })),
-  {
-    // A binder reused inside its own scope (`Π x : (… nat_ind x …)`) makes
-    // normalizing the inner term lift through a congruence whose argument
-    // may not mention `x`. Both sides poison that rung. The engine's
-    // bounded semantic search, which this library does not follow, then
-    // opens a def toward the normal form through a rewrite, so its rung
-    // succeeds and the line is refused; here the rung finds no common
-    // target, and a later one accepts the line.
-    known: [KNOWN_MARTIN_LOF],
-    name: "martin_lof",
-    parts: [`${CORPUS_DIR}/martin_lof.mm0`],
-  },
 ];
 
 const TERMS_PER_SORT = 24;
@@ -247,9 +229,7 @@ describe("sameTerm agrees with the Aufbau compiler", () => {
       const lang = new SurfaceLanguage(parseSpec(source).spec);
       const pairs = pairsOf(lang, 7);
       const engine = await engineSame(lang, source, pairs);
-      const known = new Set(theory.known ?? []);
       const wrong: string[] = [];
-      const seen = new Set<string>();
 
       pairs.forEach((pair, at) => {
         const ours = sameTerm(lang, pair.a, pair.b, {
@@ -260,18 +240,13 @@ describe("sameTerm agrees with the Aufbau compiler", () => {
           return;
         }
 
-        const line = `${ours ? "we accept" : "we refuse"} at ${pair.sort}: ${printTerm(lang, pair.a, "engine")}  vs  ${printTerm(lang, pair.b, "engine")}`;
-
-        if (known.has(line)) {
-          seen.add(line);
-        } else {
-          wrong.push(line);
-        }
+        wrong.push(
+          `${ours ? "we accept" : "we refuse"} at ${pair.sort}: ${printTerm(lang, pair.a, "engine")}  vs  ${printTerm(lang, pair.b, "engine")}`,
+        );
       });
 
       expect(pairs.length).toBeGreaterThan(0);
       expect(wrong).toEqual([]);
-      expect([...known].filter((line) => !seen.has(line))).toEqual([]);
     }, 60_000);
   }
 });

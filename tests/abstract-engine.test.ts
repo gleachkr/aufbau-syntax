@@ -200,7 +200,7 @@ function unfit(
   term: Term,
   bound: ReadonlySet<string> = new Set(),
 ): boolean {
-  if (term.kind === "variable") {
+  if (term.kind !== "app") {
     return !setup.atoms.has(term.name) && !bound.has(term.name);
   }
 

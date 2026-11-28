@@ -1034,8 +1034,8 @@ class Transparency {
   }
 
   private determinedPath(body: Term, param: string, depth: number): boolean {
-    if (body.kind === "variable") {
-      return body.name === param;
+    if (body.kind !== "app") {
+      return body.kind === "variable" && body.name === param;
     }
 
     return body.args.some(

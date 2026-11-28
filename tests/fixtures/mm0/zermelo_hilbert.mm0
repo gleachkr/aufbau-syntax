@@ -355,16 +355,10 @@ axiom power_elim (A B: set): $ B ∈ power A $ > $ B ⊆ A $;
 
 axiom sep_intro {x: set} (A: set) (p: wff x):
   $ x ∈ A $ > $ p $ > $ x ∈ {x ∈ A | p} $;
---| @view {x: set} (t A: set) (p: wff x) (q: wff): $ t ∈ A $ > $ q → t ∈ {x ∈ A | p} $
---| @recover t q p x
 axiom sep_intro_imp {x: set} (t A: set) (p: wff x):
   $ t ∈ A $ > $ [x/t] p → t ∈ {x ∈ A | p} $;
---| @view {x: set} (t A: set) (p: wff x) (r: wff): $ t ∈ A → (r → t ∈ {x ∈ A | p}) $
---| @recover t r p x
 axiom sep_intro_imp_imp {x: set} (t A: set) (p: wff x):
   $ t ∈ A → ([x/t] p → t ∈ {x ∈ A | p}) $;
---| @view {x: set} (t A: set) (p: wff x) (q s: wff): $ q → t ∈ A $ > $ q → s $ > $ q → t ∈ {x ∈ A | p} $
---| @recover t s p x
 axiom sep_intro_imp2 {x: set} (t A: set) (p: wff x) (q: wff):
   $ q → t ∈ A $ > $ q → [x/t] p $ >
   $ q → t ∈ {x ∈ A | p} $;
@@ -375,8 +369,6 @@ axiom sep_elim_left_imp {x: set} (t A: set) (p: wff x):
   $ t ∈ {x ∈ A | p} → t ∈ A $;
 axiom sep_elim_right {x: set} (A: set) (p: wff x):
   $ x ∈ {x ∈ A | p} $ > $ p $;
---| @view {x: set} (t A: set) (p: wff x) (q: wff): $ t ∈ {x ∈ A | p} → q $
---| @recover t q p x
 axiom sep_elim_right_imp {x: set} (t A: set) (p: wff x):
   $ t ∈ {x ∈ A | p} → [x/t] p $;
 axiom sep_subset {x: set} (A: set) (p: wff x):
@@ -807,6 +799,11 @@ axiom sb_f_cb_prefixed {u: set} (t A B f g X: set u):
 axiom cb_prefixed_congr (A C B D f h g k X Y: set):
   $ A = C $ > $ B = D $ > $ f = h $ > $ g = k $ > $ X = Y $ >
   $ cb_prefixed A B f g X ↔ cb_prefixed C D h k Y $;
+
+--| @congr
+axiom sb_f_congr {x: set} (t1 t2: set x) (p1 p2: wff x):
+  $ t1 = t2 $ > $ p1 ↔ p2 $ >
+  $ [x/t1] p1 ↔ [x/t2] p2 $;
 
 def cb_prefixeds (A B f g: set) (.X: set): set =
   $ {X ∈ 𝒫 A | cb_prefixed A B f g X} $;

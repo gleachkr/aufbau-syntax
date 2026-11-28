@@ -80,7 +80,7 @@ export function definiens(lang: SurfaceLanguage, name: string): Term | null {
  * read, or the proof file supplies, is left folded.
  */
 export function unfoldDefinitions(lang: SurfaceLanguage, term: Term): Term {
-  if (term.kind === "variable") {
+  if (term.kind !== "app") {
     return term;
   }
 

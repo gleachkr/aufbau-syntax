@@ -8,7 +8,7 @@ import type { Span } from "./diagnostics.js";
 
 export type Fixity = "general" | "infixl" | "infixr" | "prefix";
 
-export type Term = AppTerm | VariableTerm;
+export type Term = AppTerm | HoleTerm | VariableTerm;
 
 export interface AppTerm {
   readonly kind: "app";
@@ -67,6 +67,26 @@ export interface VariableTerm {
    * return sort depends on it) holds a free occurrence, and this is false.
    */
   readonly binder: boolean;
+}
+
+/**
+ * A part of a proof line still to be filled: its sort's `@hole` token
+ * (`_wff`), or a named unknown, a token its sort's `@unknown` prefix
+ * starts and is longer than (`?a`). The engine reads holes only in proof
+ * lines, and a parse reads them only when asked (`holes: true`). A named
+ * unknown stands for one expression across the lines of a proof; each
+ * anonymous hole is its own. This library fills neither: a hole is a leaf
+ * that compares by its spelling.
+ */
+export interface HoleTerm {
+  readonly kind: "hole";
+  /** The token as written: the hole token, or the unknown's whole name. */
+  readonly name: string;
+  /** True for a named unknown, false for the sort's anonymous hole. */
+  readonly named: boolean;
+  readonly sort: string;
+  readonly span: Span;
+  readonly grouped: boolean;
 }
 
 /**
@@ -140,6 +160,10 @@ export function bindingSites(term: Term): BindingSite[] {
     path: readonly number[],
     binders: ReadonlyMap<string, readonly number[]>,
   ): void => {
+    if (node.kind === "hole") {
+      return;
+    }
+
     if (node.kind === "variable") {
       if (!node.binder) {
         sites.push({ binder: binders.get(node.name) ?? null, path });
@@ -169,12 +193,16 @@ export function bindingSites(term: Term): BindingSite[] {
  * def's binders by its arguments, a rule's metavariables by what they
  * matched. Binding is the caller's business. A variable replaced by a
  * variable keeps its occurrence's binding flag, since it stands where the
- * occurrence bound.
+ * occurrence bound. Holes are not variables, and stay.
  */
 export function substitute(
   term: Term,
   values: ReadonlyMap<string, Term>,
 ): Term {
+  if (term.kind === "hole") {
+    return term;
+  }
+
   if (term.kind === "variable") {
     const value = values.get(term.name);
 

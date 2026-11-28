@@ -32,7 +32,7 @@ async function loadMagnus(): Promise<SurfaceLanguage> {
 const magnusReady = loadMagnus();
 
 function sexpr(term: Term): string {
-  if (term.kind === "variable") {
+  if (term.kind !== "app") {
     return term.name;
   }
 

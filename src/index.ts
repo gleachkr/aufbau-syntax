@@ -99,6 +99,7 @@ export type {
   Binding,
   BindingSite,
   Fixity,
+  HoleTerm,
   Term,
   VariableTerm,
 } from "./term.js";

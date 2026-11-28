@@ -4,8 +4,8 @@
 Aufbau uses for `@acui`, `@congr`, `@rewrite`, `@vars` and the rest. One annotation per
 line, attached to the statement that follows it. Anything that is not
 `@syntax` is *foreign*: preserved as data, never interpreted here — with
-four deliberate exceptions, `@vars`, `@fallback`, `@acui` and
-`@relation`, which are read *and* preserved (see below). Before a spec is handed to the Aufbau engine (which rejects
+six deliberate exceptions, `@vars`, `@fallback`, `@acui`, `@relation`,
+`@hole` and `@unknown`, which are read *and* preserved (see below). Before a spec is handed to the Aufbau engine (which rejects
 annotations it does not know), strip the `@syntax` lines with
 `stripSyntaxAnnotations`; everything else in the file is already the
 engine's language.
@@ -590,3 +590,40 @@ it (`acui_unit`); a second `@relation` for one sort is an error
 (`relation_duplicate`), since the engine refuses the file. A line short of its words is ignored, as the engine ignores
 it, and the laws' shapes are left to the engine, which checks them once
 they are declared — perhaps later, perhaps in a proof file.
+
+### The engine's `@hole` and `@unknown`
+
+A proof line may leave parts to be filled: a sort's hole token stands for
+a fresh hole at each occurrence, and a token its `@unknown` prefix starts
+and is longer than is a *named unknown*, one expression across the lines
+of a proof (Aufbau 0.0.20).
+
+```text
+--| @hole _wff
+--| @unknown ?
+provable sort wff;
+```
+
+The reader records them on `SortInfo.hole` and `SortInfo.unknownPrefix`
+(`null` without), and checks what the engine checks: one token each
+(`hole_invalid`, `unknown_invalid`), once per sort (`hole_duplicate`,
+`unknown_duplicate`), a prefix and a hole token belonging to one sort
+(`unknown_prefix_shared`, `hole_token_shared`), a prefix the theory's
+delimiters leave whole (`unknown_prefix_delimited`; one only the surface
+set splits is a warning, `unknown_prefix_surface_delimited`, since it still
+reads as engine text), a hole token that means nothing
+else (`hole_token_taken`), and no other token starting with a prefix
+(`unknown_prefix_collision`) — so a token is a hole, a named unknown, or
+neither, wherever it stands. As in the engine, a `@vars` token may equal a
+prefix, a sort's hole token may be its own prefix, and a token that is
+exactly a prefix names nothing, even where a shorter prefix starts it.
+
+A parse reads holes only when asked, `parse(text, { holes: true })`, as
+the engine reads them only in proof lines; each is a `HoleTerm` (`kind:
+"hole"`, with `name`, `sort`, and `named`). Without it, a hole token is
+refused as `hole_not_allowed`. A hole is a leaf of its sort: it coerces,
+prints as its name, and normalizes to itself, but it never fills a binder
+and is never a variable — `freeVariables`, `variables` and `substitute`
+pass it by, and its `termKey` is apart from any variable's. The library
+fills no hole; the engine's compile result lists what it solved each
+named unknown to, as engine text to read back with `holes: true`.

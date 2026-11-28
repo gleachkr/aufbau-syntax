@@ -44,6 +44,10 @@ const ubc = language(file("./fixtures/carnap/forallx-ubc.mm0"));
 function rebuilt(lang: SurfaceLanguage, term: Term): Term {
   const bare = lang.uncoerced(term);
 
+  if (bare.kind === "hole") {
+    return bare;
+  }
+
   return bare.kind === "variable"
     ? lang.variable(bare.name, bare.sort)
     : lang.app(

@@ -62,6 +62,14 @@ export type Reading =
       readonly kind: "token";
       readonly token: string;
       readonly length: number;
+    }
+  | {
+      /** A sort's `@hole` token, or a named unknown of its `@unknown` prefix. */
+      readonly kind: "hole";
+      readonly token: string;
+      readonly named: boolean;
+      readonly sort: string;
+      readonly length: number;
     };
 
 export interface ScanPoint {
@@ -82,6 +90,10 @@ export class Scanner {
   private readonly tokens: ReadonlySet<string>;
   /** Lexicon names, each with what it refers to. */
   private readonly names: ReadonlyMap<string, NameRef>;
+  /** Hole tokens, each with its sort. */
+  private readonly holes = new Map<string, string>();
+  /** `@unknown` prefixes with their sorts, the longest first. */
+  private readonly prefixes: (readonly [string, string])[] = [];
 
   constructor(spec: Spec, delimiters: DelimiterSet = spec.surfaceDelimiters) {
     const { names, tokens } = surfaceVocabulary(spec);
@@ -89,6 +101,45 @@ export class Scanner {
     this.rules = delimiterRules(delimiters);
     this.names = names;
     this.tokens = tokens;
+
+    for (const sort of spec.sorts.values()) {
+      if (sort.hole !== null) {
+        this.holes.set(sort.hole, sort.name);
+      }
+
+      if (sort.unknownPrefix !== null) {
+        this.prefixes.push([sort.unknownPrefix, sort.name]);
+      }
+    }
+
+    this.prefixes.sort(([a], [b]) => b.length - a.length);
+  }
+
+  /**
+   * The hole a chunk is, as the engine reads one: a sort's hole token, or
+   * a named unknown of the longest prefix it starts and is longer than.
+   * A chunk that is itself a prefix (and no hole token) names nothing.
+   */
+  hole(
+    chunk: string,
+  ): { readonly named: boolean; readonly sort: string } | null {
+    const sort = this.holes.get(chunk);
+
+    if (sort !== undefined) {
+      return { named: false, sort };
+    }
+
+    if (this.prefixes.some(([prefix]) => prefix === chunk)) {
+      return null;
+    }
+
+    for (const [prefix, of] of this.prefixes) {
+      if (chunk.length > prefix.length && chunk.startsWith(prefix)) {
+        return { named: true, sort: of };
+      }
+    }
+
+    return null;
   }
 
   /** What a lexicon name refers to, out of any scope; undefined for none. */
@@ -140,6 +191,18 @@ export class Scanner {
 
     if (ref !== undefined) {
       readings.push({ kind: "name", name: chunk, ref, length: chunk.length });
+    } else {
+      const hole = this.hole(chunk);
+
+      if (hole !== null) {
+        readings.push({
+          kind: "hole",
+          length: chunk.length,
+          named: hole.named,
+          sort: hole.sort,
+          token: chunk,
+        });
+      }
     }
 
     return { start, chunk, readings, atEnd: false };

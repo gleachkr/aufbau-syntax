@@ -86,12 +86,18 @@ const STEP_LIMIT = 1000;
 /** A hash-consed term: one node per distinct term, so identity is `===`. */
 export interface Node {
   readonly id: number;
-  /** The constructor, or null for a variable. */
+  /** The constructor, or null for a variable or a hole. */
   readonly term: string | null;
-  /** The variable's name; the constructor's for an application. */
+  /** The variable's or hole's name; the constructor's for an application. */
   readonly name: string;
   readonly sort: string;
   readonly args: readonly Node[];
+  /**
+   * For a leaf that is a hole, whether it is a named unknown; null for a
+   * variable or an application. A hole is a leaf like a variable, never
+   * bound and never solved here, so it normalizes to itself.
+   */
+  readonly hole: "anonymous" | "named" | null;
 }
 
 /** A def's definiens with what fills it: its arguments' names in order, and its dot-dummies. */
@@ -214,13 +220,18 @@ export class Normalizer {
     name: string,
     sort: string,
     args: readonly Node[],
+    hole: Node["hole"] = null,
   ): Node {
     const key =
-      term === null ? `$${name}` : `${term}(${args.map((a) => a.id).join()})`;
+      term !== null
+        ? `${term}(${args.map((a) => a.id).join()})`
+        : hole === null
+          ? `$${name}`
+          : `!${name}`;
     let found = this.nodes.get(key);
 
     if (found === undefined) {
-      found = { args, id: this.nodes.size, name, sort, term };
+      found = { args, hole, id: this.nodes.size, name, sort, term };
       this.nodes.set(key, found);
     }
 
@@ -239,16 +250,38 @@ export class Normalizer {
   }
 
   intern(term: Term): Node {
-    return term.kind === "variable"
-      ? this.node(null, term.name, term.sort, [])
-      : this.app(
+    switch (term.kind) {
+      case "variable":
+        return this.node(null, term.name, term.sort, []);
+      case "hole":
+        return this.node(
+          null,
+          term.name,
+          term.sort,
+          [],
+          term.named ? "named" : "anonymous",
+        );
+      case "app":
+        return this.app(
           term.term,
           term.sort,
           term.args.map((arg) => this.intern(arg)),
         );
+    }
   }
 
   toTerm(node: Node): Term {
+    if (node.hole !== null) {
+      return {
+        grouped: false,
+        kind: "hole",
+        name: node.name,
+        named: node.hole === "named",
+        sort: node.sort,
+        span: { end: 0, start: 0 },
+      };
+    }
+
     if (node.term === null) {
       return this.variableTerm(node, false);
     }
@@ -290,10 +323,10 @@ export class Normalizer {
 
     if (key === undefined) {
       // `?` starts no identifier, so a variable never shares a key with a
-      // constant of its name.
+      // constant of its name; nor does `!`, which marks a hole.
       key =
         node.term === null
-          ? `?${node.name}`
+          ? `${node.hole === null ? "?" : "!"}${node.name}`
           : node.args.length === 0
             ? node.term
             : `(${node.term} ${node.args.map((arg) => this.keyOf(arg)).join(" ")})`;
@@ -577,8 +610,13 @@ export class Normalizer {
       return bound === node;
     }
 
-    if (template.kind === "variable") {
-      return node.term === null && node.name === template.name;
+    // A theory's own statements hold no holes, but a template is a Term.
+    if (template.kind !== "app") {
+      return (
+        node.term === null &&
+        node.name === template.name &&
+        (node.hole !== null) === (template.kind === "hole")
+      );
     }
 
     return (
@@ -594,11 +632,8 @@ export class Normalizer {
     template: Term,
     bindings: ReadonlyMap<string, Node>,
   ): Node {
-    if (template.kind === "variable") {
-      return (
-        bindings.get(template.name) ??
-        this.node(null, template.name, template.sort, [])
-      );
+    if (template.kind !== "app") {
+      return bindings.get(template.name) ?? this.intern(template);
     }
 
     return this.app(

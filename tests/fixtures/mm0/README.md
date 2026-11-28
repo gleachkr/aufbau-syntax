@@ -32,7 +32,10 @@ From the [Aufbau](https://github.com/gleachkr/Aufbau) repository.
   `lam-base`+`lam-rules`).
 - The named theories under `tests/proof_cases/` (`aristotle.mm0` …
   `zermelo_hilbert.mm0`); the `pass_*`/`fail_*` feature cases are not
-  copied.
+  copied. A theory that imports a shared prelude (`mac_lane_unfold*.mm0`,
+  `unsupported_epi_comp.mm0`) has each `import` replaced by the file it
+  names, depth first and each file once, as the compiler joins them.
 - The search fixtures under `src/frontend/compiler/search/fixtures/`.
 
-Copied on 2026-09-07. Refresh by copying again; nothing here is edited.
+Copied from Aufbau v0.0.20 on 2026-11-28. Refresh by copying again;
+nothing here is edited but for the imports spliced in.
