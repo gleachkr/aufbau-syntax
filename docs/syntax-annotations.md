@@ -269,7 +269,15 @@ and falling back — Carnap's ordered alternatives, reproduced.
 
 Variant grouping pairs. `( )` is always available; a group must close with
 the partner of the bracket that opened it. A grouping token may not also
-be a notation token (validated).
+be the token a notation starts with, where an operand could begin either
+(validated, `grouping_token_conflict`). Later in a notation a variant
+bracket is fine — `($box[$:max) a ($]$:0)` beside `[ ]` grouping — since
+the parser reads a constant only where the notation expects it. `(` and
+`)` are refused anywhere in a notation, the closing constant of
+`($f($:max) x ($)$:0)` included: that is MM0's own rule, which reserves
+them for grouping, and the engine refuses a theory that breaks it. A
+longer token that contains one, such as `f(`, is not the bracket — though
+in MM0 it only survives tokenizing where `(` is not a *right* delimiter.
 
 ## `forbid <relation>…`
 

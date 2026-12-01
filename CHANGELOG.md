@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**`grouping_token_conflict` refuses `(` and `)` anywhere in a
+notation.** It checked only the token a notation starts with, and
+reported it at an empty span, so `notation f (p: wff): wff = ($f($:max)
+p ($)$:0);` read clean here although the engine refuses it: MM0 reserves
+`(` and `)` for grouping and forbids them in any notation. Now every
+constant is checked against those two, a `@syntax brackets` pair is still
+refused only as a notation's first token (later it is unambiguous, and
+the engine has no such rule), and the diagnostic points at the notation.
+
 **`@syntax postfix`.** `--| @syntax postfix $'$ prec 1000`, on the term it
 writes, declares a notation written after its one argument — Open Logic's successor, `x'`,
 `0'''`, `(x + y)'` — which MM0 cannot: a notation's first literal must be

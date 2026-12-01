@@ -292,6 +292,9 @@ export interface SpecParse {
   readonly spec: Spec;
 }
 
+/** The tokens MM0 reserves for grouping, which no notation may declare. */
+const MM0_GROUPING: ReadonlySet<string> = new Set(["(", ")"]);
+
 const TEMPLATES: Record<string, string> = {
   duplicate_declaration: "{name} is already declared",
   unknown_sort: "sort {name} is not declared",
@@ -1596,17 +1599,41 @@ export function parseSpec(source: string): SpecParse {
     }
   }
 
-  for (const [open, close] of groupingPairs) {
-    for (const token of [open, close]) {
-      if (tokenMeanings.has(token)) {
+  // Two rules, of different reach. A grouping bracket cannot *lead* a
+  // notation: where an operand starts, the parser could not tell a group
+  // from the notation. Later in a notation a bracket is harmless to the
+  // parser, which reads a constant only where the notation expects it, so
+  // `($box[$:max) a ($]$:0)` coexists with `[ ]` grouping. But `(` and `)`
+  // are refused anywhere, because MM0 reserves them: they "are reserved
+  // for grouping" and the engine refuses a theory that declares either in
+  // any notation (mm0.md, notations), the closing `)` of
+  // `($f($:max) x ($)$:0)` included.
+  const grouping = new Set(groupingPairs.flat());
+
+  for (const notation of notations) {
+    const leading =
+      notation.form === "simple"
+        ? notation.token
+        : notation.literals[0]?.kind === "constant"
+          ? notation.literals[0].token
+          : null;
+    const tokens =
+      notation.form === "simple"
+        ? [notation.token]
+        : notation.literals.flatMap((literal) =>
+            literal.kind === "constant" ? [literal.token] : [],
+          );
+
+    for (const token of new Set(tokens)) {
+      if (
+        MM0_GROUPING.has(token) ||
+        (token === leading && grouping.has(token))
+      ) {
         report(
           diagnostics,
           "grouping_token_conflict",
           { token },
-          {
-            start: 0,
-            end: 0,
-          },
+          notation.span,
         );
       }
     }

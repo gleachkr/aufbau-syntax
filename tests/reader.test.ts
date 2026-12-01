@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
+import { loadCompiler } from "@aufbau/compiler";
 import type { AssertStatement } from "../src/index";
 import { parseSpec } from "../src/index";
 
@@ -241,6 +242,58 @@ describe("spec validation", () => {
         "--| @syntax brackets [ ]\nsort other;",
     );
     expect(ids(result)).toEqual(["grouping_token_conflict"]);
+  });
+
+  test("a closing ) is refused, reported at the notation", () => {
+    // The closing constant, not the leading one: `f(` is a token of its
+    // own, and only the `)` after the argument is the grouping bracket.
+    const source = `${WFF}term f (p: wff): wff;\nnotation f (p: wff): wff = ($f($:max) p ($)$:0);`;
+    const result = parseSpec(source);
+
+    expect(ids(result)).toEqual(["grouping_token_conflict"]);
+    expect(result.diagnostics[0]?.message).toContain(")");
+
+    const span = result.diagnostics[0]?.span;
+
+    expect(source.slice(span?.start, span?.end)).toStartWith("notation f");
+  });
+
+  test("( and ) are MM0's grouping, with no brackets annotation", async () => {
+    // mm0.md: "The tokens ( and ) are not permitted to be declared in any
+    // notation command; they are reserved for grouping." The engine
+    // refuses such a theory outright, so a spec that reads clean here
+    // would only fail later, wherever the engine first sees it.
+    const sources = [
+      `${WFF}term box (p: wff): wff;\nprefix box: $($ prec 40;`,
+      `${WFF}term f (p: wff): wff;\nnotation f (p: wff): wff = ($f$:max) ($($:max) p ($)$:0);`,
+    ];
+    const compiler = await loadCompiler();
+
+    for (const source of sources) {
+      expect(ids(parseSpec(source))).toContain("grouping_token_conflict");
+      expect(compiler.compile(source, "").ok).toBe(false);
+    }
+
+    // A variant pair is only refused where it would lead: a closing `]`
+    // later in a notation is read only where the notation expects it, so it
+    // coexists with `[ ]` grouping, in the engine and here.
+    const boxed = `delimiter $ ( [ $ $ ) ] $;
+--| @syntax brackets ( ) [ ]
+--| @syntax delimiter $ box[ $ $ ] $
+${WFF}term p: wff;
+term box (a: wff): wff;
+notation box (a: wff): wff = ($box[$:max) a ($]$:0);`;
+
+    expect(ids(parseSpec(boxed))).toEqual([]);
+    expect(compiler.compile(`${boxed}\naxiom ax: $ box[ p ] $;`, "").ok).toBe(
+      true,
+    );
+
+    // `(` inside a longer token is not the bracket, for either of them.
+    const glued = `${WFF}term f (p: wff): wff;\nprefix f: $f($ prec max;`;
+
+    expect(ids(parseSpec(glued))).toEqual([]);
+    expect(compiler.compile(glued, "").ok).toBe(true);
   });
 
   test("elab rules must be invertible unless marked input-only", () => {
