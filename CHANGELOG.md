@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.7 — 2026-12-05
+
 **`grouping_token_conflict` refuses `(` and `)` anywhere in a
 notation.** It checked only the token a notation starts with, and
 reported it at an empty span, so `notation f (p: wff): wff = ($f($:max)
