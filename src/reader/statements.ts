@@ -139,12 +139,33 @@ export interface GenNotationStatement extends StatementBase {
   readonly literals: readonly NotationLiteral[];
 }
 
+/**
+ * An `import "file";` statement, which is not MM0: Aufbau and mm0-rs put
+ * the named file's text in its place before parsing. It is read and listed
+ * ({@link Spec.imports}) and goes no further. Finding the file, and whether
+ * to join the texts or hand the engine all of them, is the consumer's
+ * business.
+ */
+export interface ImportStatement extends StatementBase {
+  readonly kind: "import";
+  /** The file's name as written, between the quotes. */
+  readonly path: string;
+  /** The quoted name, quotes included. */
+  readonly pathSpan: Span;
+  /**
+   * `import` through `;`: what a join replaces with the file's text. `span`
+   * also covers the annotation lines above, which stay.
+   */
+  readonly importSpan: Span;
+}
+
 export type Statement =
   | AssertStatement
   | CoercionStatement
   | DefStatement
   | DelimiterStatement
   | GenNotationStatement
+  | ImportStatement
   | InOutStatement
   | SimpleNotationStatement
   | SortStatement
@@ -160,6 +181,7 @@ const SORT_MODIFIERS = new Set(["pure", "strict", "provable", "free"]);
 const TEMPLATES: Record<string, string> = {
   lex_unexpected_character: "unexpected character",
   lex_unterminated_math: "unterminated math string",
+  lex_unterminated_string: "unterminated file name",
   expected_token: "expected {expected} but found {found}",
   unknown_statement: "unknown statement keyword {keyword}",
   bad_precedence: "expected a precedence (a number or max)",
@@ -823,6 +845,33 @@ function parseStatement(
         kind: keyword.text,
         ioKind,
         items,
+      });
+    }
+
+    case "import": {
+      const file = cursor.peek();
+
+      if (file === null || file.kind !== "string") {
+        cursor.report(
+          "expected_token",
+          {
+            expected: "a file name in double quotes",
+            found: file ? file.text : "end of file",
+          },
+          cursor.hereSpan(),
+        );
+        return null;
+      }
+
+      cursor.next();
+      const end = cursor.hereSpan();
+
+      return finish({
+        ...base(end),
+        kind: "import",
+        path: file.text,
+        pathSpan: file.span,
+        importSpan: { start: keyword.span.start, end: end.end },
       });
     }
 

@@ -71,6 +71,7 @@ export type {
   DefStatement,
   DelimiterStatement,
   GenNotationStatement,
+  ImportStatement,
   MathString,
   NotationLiteral,
   Precedence,

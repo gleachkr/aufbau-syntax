@@ -9,6 +9,11 @@
  *   number       ::= 0 | [1-9][0-9]*
  *   math-string  ::= '$' [^$]* '$'
  *
+ * and the one lexeme of `import "file";`, which is not MM0 but which Aufbau
+ * and mm0-rs join files by:
+ *
+ *   string       ::= '"' [^"]* '"'      (only after `import`)
+ *
  * `--` starts a line comment; `--|` starts an annotation line, which this
  * lexer surfaces as a token of its own so the statement parser can attach it
  * to the statement that follows. This lexer reads *statements*; the contents
@@ -22,6 +27,7 @@ export type TokenKind =
   | "identifier"
   | "math"
   | "number"
+  | "string"
   | "symbol";
 
 export interface FileToken {
@@ -29,15 +35,19 @@ export interface FileToken {
   readonly span: Span;
   /**
    * The token's content: the symbol or identifier text, the digits of a
-   * number, a math string's interior (without the dollar signs), or an
-   * annotation line's payload (without the leading `--|`).
+   * number, a math string's interior (without the dollar signs), a string's
+   * interior (without the quotes), or an annotation line's payload (without
+   * the leading `--|`).
    */
   readonly text: string;
 }
 
 export interface LexError {
   readonly position: number;
-  readonly id: "unterminated_math" | "unexpected_character";
+  readonly id:
+    | "unterminated_math"
+    | "unterminated_string"
+    | "unexpected_character";
 }
 
 export interface LexResult {
@@ -111,6 +121,28 @@ export function lexFile(source: string): LexResult {
 
       tokens.push({
         kind: "math",
+        span: { start: i, end: close + 1 },
+        text: source.slice(i + 1, close),
+      });
+      i = close + 1;
+      continue;
+    }
+
+    // Only here: anywhere else a quote is one stray character, as it is to
+    // the engine, rather than the start of a string that swallows statements.
+    const last = tokens.at(-1);
+
+    if (ch === '"' && last?.kind === "identifier" && last.text === "import") {
+      const close = source.indexOf('"', i + 1);
+
+      if (close === -1) {
+        errors.push({ position: i, id: "unterminated_string" });
+        i = source.length;
+        continue;
+      }
+
+      tokens.push({
+        kind: "string",
         span: { start: i, end: close + 1 },
         text: source.slice(i + 1, close),
       });

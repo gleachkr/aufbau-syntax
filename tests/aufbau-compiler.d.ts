@@ -13,6 +13,13 @@ declare module "@aufbau/compiler" {
 
   export interface LoadedCompiler {
     compile(mm0Text: string, proofText: string): CompileResult;
+    compileFiles(input: {
+      readonly files: readonly {
+        readonly path: string;
+        readonly text: string;
+      }[];
+      readonly root: string;
+    }): CompileResult;
   }
 
   export function loadCompiler(options?: {

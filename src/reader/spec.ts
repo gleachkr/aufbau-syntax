@@ -32,6 +32,7 @@ import {
 import {
   type Annotation,
   type Binder,
+  type ImportStatement,
   type NotationLiteral,
   type Precedence,
   parseStatements,
@@ -249,6 +250,12 @@ export interface Spec {
   };
   /** Always starts with the built-in `("(", ")")` pair. */
   readonly groupingPairs: readonly (readonly [string, string])[];
+  /**
+   * The file's `import` statements, in order, repeats included. The spec
+   * holds nothing of what they name, so a name declared there is reported
+   * as undeclared: join the files first to read the whole theory.
+   */
+  readonly imports: readonly ImportStatement[];
   readonly lints: readonly LintName[];
   /**
    * In declaration order, `@syntax postfix` among them. The last notation
@@ -1688,6 +1695,7 @@ export function parseSpec(source: string): SpecParse {
     delimiters: { left: delimitersLeft, right: delimitersRight },
     display: { dropOuterParens, rotateBrackets },
     groupingPairs,
+    imports: statements.filter((one) => one.kind === "import"),
     lints,
     notations,
     elabRules,

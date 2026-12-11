@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**`import "file";` reads.** The statement is not MM0, but Aufbau and
+mm0-rs join files by it, and the reader refused it as an unknown
+statement. It is now an **`ImportStatement`** (`path`, `pathSpan`, and
+`importSpan`, what a join replaces), listed on **`Spec.imports`**. The
+library follows none of them: a consumer joins the texts, or hands the
+engine all of them. A consumer that relied on `unknown_statement` to refuse
+an import must now refuse it itself. A quote anywhere else is still an
+unexpected character. `tests/import.test.ts` has the engine compile a
+theory joined at these spans and from its separate files to the same bytes.
+
 ## 0.0.7 — 2026-12-05
 
 **`grouping_token_conflict` refuses `(` and `)` anywhere in a

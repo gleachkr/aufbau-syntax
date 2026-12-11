@@ -27,7 +27,9 @@ One spec file per textbook system; no code per system.
 
 1. **Statement reader** — parses the MM0 statement grammar (sorts, terms,
    definitions, axioms and theorems, notations, coercions, delimiters,
-   input/output) and `--|` annotations into a `Spec`.
+   input/output) and `--|` annotations into a `Spec`. Aufbau's
+   `import "file";` is read too, and listed on `Spec.imports`; following
+   it is the consumer's business.
    `@syntax` annotations are understood structurally; all others
    (`@congr`, `@rewrite`, …) pass through as data — except `@vars`,
    `@fallback`, `@acui`, `@relation`, `@hole` and `@unknown`, which are

@@ -253,3 +253,22 @@ The lexicon needs nothing further: the letters are real declarations and
 `@vars` is the engine's own. Add `boundVariableBinders(terms)` on the
 theorem statement for the variables (bound or free — names included) the
 formulas mention.
+
+## A spec in several files
+
+`import "base.mm0";` is not MM0, but Aufbau joins files by it, and so the
+reader accepts it and lists each one on `Spec.imports`, with the name as
+written (`path`). The library never goes looking for the file. A spec read
+without its imports reports whatever they declare as undeclared, so a
+consumer joins the texts before it calls `parseSpec`, as the engine does:
+
+- an imported file's text replaces its import statement (`importSpan`,
+  which leaves the annotation lines above in place);
+- its own imports come first, depth first;
+- a file already joined is not joined again;
+- a file may not import itself, directly or through others.
+
+`parseStatements` lists imports without checking any names, which is the
+one to use while joining. The engine needs no joined text: its
+`compileFiles` and language server take the separate files and follow the
+imports themselves.
