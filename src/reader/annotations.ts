@@ -22,6 +22,8 @@
  *     unbracketed operands that connective refuses);
  *   - `postfix` attaches to a one-place term (a notation written after its
  *     argument, which MM0 cannot declare);
+ *   - `metavariables` attaches to a `sort` (the letters a rule's binders of
+ *     that sort print as, since the engine's identifiers are ASCII);
  *   - everything else is spec-wide and may sit on any statement.
  *
  * The lexicon itself needs no `@syntax` at all: letters are ordinary term
@@ -134,6 +136,21 @@ export type SyntaxAnnotation =
     }
   | {
       /**
+       * `@syntax metavariables $ 𝒜 ℬ 𝒞 $`, on a sort — the letters a
+       * rule's binders of that sort print as when the rule itself is
+       * shown, in the order a consumer meets them. MM0 binder names are
+       * ASCII (`ph`, `ga`), so a textbook's 𝒜 and Γ can never be their own
+       * names; these are display names for them, and nothing reads them
+       * back. One math string serves every binder; two, as
+       * `$ 𝑥 𝑦 $ $ 𝑡 𝑢 $`, give the bound `{x: s}` binders' letters and
+       * then the regular `(t: s)` ones', the order MM0 declares them in.
+       */
+      readonly kind: "metavariables";
+      readonly bound: readonly string[];
+      readonly regular: readonly string[];
+    }
+  | {
+      /**
        * `@syntax postfix $'$ prec 1000`, on the term it writes — a
        * notation MM0 cannot declare, written after its one argument (`x'`,
        * `0'''`, `(x+y)'`). Surface only: student text reads it and display
@@ -202,6 +219,8 @@ const TEMPLATES: Record<string, string> = {
   syntax_bad_template_element: "cannot read template element {element}",
   syntax_bad_role: "@syntax role wants one role name",
   syntax_bad_alias: "@syntax alias wants one or more names",
+  syntax_bad_metavariables:
+    "@syntax metavariables wants: metavariables $ <names…> $ [$ <names…> $]",
   syntax_bad_postfix:
     "@syntax postfix wants: postfix $<token>$ prec <precedence>",
 };
@@ -315,6 +334,7 @@ const ELAB = /^\$(.*?)\$\s*=>\s*\$(.*?)\$\s*(input-only)?\s*$/s;
 const POSTFIX = /^\$\s*(\S+)\s*\$\s*prec\s+(\d+|max)\s*$/;
 
 /** `$ … $`, or `$ left… $ $ right… $` — MM0's own two shapes. */
+/** One math string, or two: `delimiter`'s and `metavariables`' shape. */
 const DELIMITER = /^\$([^$]*)\$(?:\s*\$([^$]*)\$)?\s*$/;
 
 /**
@@ -503,6 +523,25 @@ export function parseSyntaxAnnotation(
         kind: "postfix",
         prec: match[2] === "max" ? "max" : Number(match[2]),
         token: match[1] ?? "",
+      });
+    }
+
+    case "metavariables": {
+      const match = DELIMITER.exec(rest.slice("metavariables".length).trim());
+      const first = delimiterEntries(match?.[1] ?? "");
+      const second =
+        match?.[2] === undefined ? null : delimiterEntries(match[2]);
+
+      if (match === null || first.length === 0 || second?.length === 0) {
+        return fail("syntax_bad_metavariables", {}, span);
+      }
+
+      // One list means both kinds of binder, as one delimiter list means
+      // both sides; two are bound, then regular.
+      return ok({
+        kind: "metavariables",
+        bound: first,
+        regular: second ?? first,
       });
     }
 

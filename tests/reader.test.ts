@@ -414,6 +414,100 @@ notation box (a: wff): wff = ($box[$:max) a ($]$:0);`;
     expect(spec.terms.get("bot")?.roles).toEqual(["falsum"]);
   });
 
+  test("metavariables are the letters a sort's rule binders print as", () => {
+    const { spec, diagnostics } = parseSpec(
+      "--| @syntax metavariables $ 𝒜 ℬ 𝒞 $\nsort wff;\n--| @syntax metavariables $ Γ Δ $\nsort ctx;\nsort tm;",
+    );
+    expect(diagnostics).toEqual([]);
+    // One list serves both kinds of binder.
+    expect(spec.sorts.get("wff")?.metavariables).toEqual({
+      bound: ["𝒜", "ℬ", "𝒞"],
+      regular: ["𝒜", "ℬ", "𝒞"],
+    });
+    expect(spec.sorts.get("ctx")?.metavariables.regular).toEqual(["Γ", "Δ"]);
+    // Without the annotation a binder prints as named.
+    expect(spec.sorts.get("tm")?.metavariables).toEqual({
+      bound: [],
+      regular: [],
+    });
+  });
+
+  test("two metavariable lists are the bound binders', then the regular ones'", () => {
+    const { spec, diagnostics } = parseSpec(
+      "--| @syntax metavariables $ 𝑥 𝑦 𝑧 $ $ 𝑡 𝑢 $\nsort obj;",
+    );
+    expect(diagnostics).toEqual([]);
+    expect(spec.sorts.get("obj")?.metavariables).toEqual({
+      bound: ["𝑥", "𝑦", "𝑧"],
+      regular: ["𝑡", "𝑢"],
+    });
+  });
+
+  test("metavariables sit on a sort, once, each letter once", () => {
+    const onTerm = parseSpec(
+      `${WFF}--| @syntax metavariables $ 𝒜 $\nterm t: wff;`,
+    );
+    expect(ids(onTerm)).toEqual(["metavariables_target"]);
+
+    for (const bad of ["", "$ $", "𝒜 ℬ", "$ 𝒜 $ $ $", "$ 𝒜 $ ℬ"]) {
+      const parse = parseSpec(`--| @syntax metavariables ${bad}\nsort wff;`);
+      expect(ids(parse)).toEqual(["syntax_bad_metavariables"]);
+    }
+
+    const twice = parseSpec(
+      "--| @syntax metavariables $ 𝒜 $\n--| @syntax metavariables $ ℬ $\nsort wff;",
+    );
+    expect(ids(twice)).toEqual(["metavariables_duplicate"]);
+    expect(twice.spec.sorts.get("wff")?.metavariables.regular).toEqual(["𝒜"]);
+
+    const repeated = parseSpec(
+      "--| @syntax metavariables $ 𝒜 ℬ 𝒜 $\nsort wff;",
+    );
+    expect(ids(repeated)).toEqual(["metavariable_repeated"]);
+    expect(repeated.spec.sorts.get("wff")?.metavariables.regular).toEqual([
+      "𝒜",
+      "ℬ",
+    ]);
+
+    // A letter in both lists would let a bound and a regular binder of one
+    // rule show as the same letter.
+    const across = parseSpec(
+      "--| @syntax metavariables $ 𝑥 𝑦 $ $ 𝑡 𝑥 $\nsort obj;",
+    );
+    expect(ids(across)).toEqual(["metavariable_repeated"]);
+    expect(across.spec.sorts.get("obj")?.metavariables).toEqual({
+      bound: ["𝑥", "𝑦"],
+      regular: ["𝑡"],
+    });
+  });
+
+  test("a metavariable may be a delimiter, so a shown rule sets it tight", () => {
+    const declared = parseSpec(
+      "--| @syntax delimiter $ 𝒜 ℬ $\n--| @syntax metavariables $ 𝒜 ℬ $\nsort wff;",
+    );
+    expect(ids(declared)).not.toContain("delimiter_unknown");
+
+    // Undeclared anywhere, it is still a delimiter nothing can be.
+    const stray = parseSpec("--| @syntax delimiter $ 𝒞 $\nsort wff;");
+    expect(ids(stray)).toContain("delimiter_unknown");
+  });
+
+  test("a metavariable the language also reads is a warning", () => {
+    const { diagnostics } = parseSpec(
+      "--| @syntax metavariables $ A ¬ B $\nsort wff;\nterm A: wff;\nterm neg (p: wff): wff;\nprefix neg: $¬$ prec 40;",
+    );
+    expect(
+      diagnostics.map(({ id, params, severity }) => ({
+        id,
+        name: params.name,
+        severity,
+      })),
+    ).toEqual([
+      { id: "metavariable_is_token", name: "A", severity: "warning" },
+      { id: "metavariable_is_token", name: "¬", severity: "warning" },
+    ]);
+  });
+
   test("an alias is a further name a proof may cite a rule by", () => {
     const { spec, diagnostics } = parseSpec(
       `${WFF}term t: wff;

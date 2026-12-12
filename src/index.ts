@@ -50,6 +50,7 @@ export type {
   Acui,
   CoercionInfo,
   Definition,
+  Metavariables,
   NotationInfo,
   Relation,
   RuleInfo,

@@ -20,11 +20,12 @@ Attachment rules:
 | `alias` | an `axiom` or a `theorem` |
 | `forbid` | a two-place term with an infix notation |
 | `postfix` | a one-place term |
+| `metavariables` | a `sort` |
 | everything else | any statement — the effect is spec-wide |
 
 An annotation about one declaration sits on it and never names it; a
 misplaced one is refused (`juxtaposed_target`, `refusal_target`,
-`postfix_target`).
+`postfix_target`, `metavariables_target`).
 
 ## The lexicon needs no `@syntax` at all
 
@@ -562,6 +563,54 @@ axiom ax (ga: ctx) (ph: wff): $ ga ; ph ⊢ ph $;
 The role names what the rule *is*; the alias, what a proof *writes*.
 Keep them apart: a consumer that looked for the rule spelled `AS` would
 break the moment a book spelled it `PR`.
+
+## `metavariables $ <names…> $ [$ <names…> $]`
+
+```text
+--| @syntax metavariables $ 𝒜 ℬ 𝒞 𝒟 ℰ $
+provable sort wff;
+--| @syntax metavariables $ Γ Δ Σ Π $
+sort ctx;
+--| @syntax metavariables $ 𝑥 𝑦 𝑧 $ $ 𝑡 𝑢 𝑣 $
+sort obj;
+```
+
+The letters a rule's binders of this sort print as, where a consumer shows
+the rule itself: an editor saying which rule a proof line failed, a rule
+card. MM0 identifiers are ASCII, so `axiom imp_elim (ga de si: ctx) (ph ps:
+wff)` can never name its binders 𝒜 and Γ; this says how they print, the way
+a notation says how a term does.
+
+One math string serves every binder of the sort. Two, as with
+`delimiter`, split them by the kind of binder: the first for bound
+`{x: obj}` binders, the second for regular `(t: obj)` ones — the order MM0
+declarations usually list them in. A one-sort first-order theory needs
+this, since its variables and its terms are binders of the same sort:
+with two lists, ∀E shows as `∀𝑥 𝒜 ∴ {𝑥 / 𝑡}𝒜` rather than running the
+two together. The kind is the binder's in the rule's own declaration.
+
+The reader records the lists, in order, on `SortInfo.metavariables`
+(`bound` and `regular`, the same list when one was written; both empty
+without the annotation). Which binder gets which letter is the
+consumer's, since only it knows how it lays the rule out; the convention
+is the order the shown rule meets them, each binder of the sort taking the
+next letter of its kind's list not yet used in that rule, so `ph ∨ ps,
+ph … ch, ps … ch ∴ ch` shows as `𝒜 ∨ ℬ, 𝒜 … 𝒞, ℬ … 𝒞 ∴ 𝒞`. A binder left
+over when its list runs out prints as named. Nothing reads a metavariable
+back: the names are display only, and no token table holds them. The
+printer spaces a letter off its neighbours unless a delimiter separates
+them, as it would any chunk it cannot prove reads back alone; declare the
+letters `@syntax delimiter`s, like a lexicon's one-letter names, and the
+shown rule sets them tight.
+
+What the reader checks: the annotation sits on a sort
+(`metavariables_target`), once per sort (`metavariables_duplicate`), and
+names each letter once across both lists (`metavariable_repeated`). A
+letter the language could also read — a notation token, a bracket, a
+name, a variable — is a warning (`metavariable_is_token`): with a sentence
+letter `A`, a rule shown as `A ∧ B` would say something else. Two sorts
+may share letters; a consumer that skips a letter already used in the
+rule keeps them apart.
 
 ## `alias <name>…`
 

@@ -39,6 +39,14 @@ import {
   type Statement,
 } from "./statements.js";
 
+/** A sort's metavariable letters, by the kind of binder that takes them. */
+export interface Metavariables {
+  readonly bound: readonly string[];
+  readonly regular: readonly string[];
+}
+
+const NO_METAVARIABLES: Metavariables = { bound: [], regular: [] };
+
 export interface SortInfo {
   readonly foreignAnnotations: readonly Annotation[];
   /**
@@ -47,6 +55,14 @@ export interface SortInfo {
    * is a fresh hole of this sort. Null without one.
    */
   readonly hole: string | null;
+  /**
+   * `@syntax metavariables`: the letters a rule's binders of this sort
+   * print as where a consumer shows the rule itself (𝒜, ℬ for `ph`, `ps`),
+   * in order — `bound` for its `{x: s}` binders, `regular` for its
+   * `(t: s)` ones, the same list when the annotation gave one. Both empty
+   * without the annotation, when binders print as named.
+   */
+  readonly metavariables: Metavariables;
   readonly modifiers: readonly string[];
   readonly name: string;
   readonly roles: readonly string[];
@@ -354,6 +370,11 @@ const TEMPLATES: Record<string, string> = {
     "{token} starts with the @unknown prefix {prefix}, so it would read as a named unknown; no other token may start with it",
   role_target: "@syntax role must sit on a sort, a term, or a rule",
   alias_target: "@syntax alias must sit on an axiom or a theorem",
+  metavariables_target: "@syntax metavariables must sit on a sort",
+  metavariables_duplicate: "sort {sort} already has its metavariables",
+  metavariable_repeated: "{name} is listed twice",
+  metavariable_is_token:
+    "{name} is also a name or token of the language, so a rule shown with it reads as that",
   alias_is_rule_name:
     "{alias} is already the name of a rule, so it cannot be an alias",
   alias_duplicate: "{alias} already names {rule}",
@@ -367,7 +388,7 @@ const TEMPLATES: Record<string, string> = {
   relation_duplicate:
     "sort {sort} already has a @relation; the engine refuses a second",
   delimiter_unknown:
-    "delimiter {token} is neither a notation token, a bracket, a lexicon name, nor an elab literal, so no input can ever be read as it",
+    "delimiter {token} is neither a notation token, a bracket, a lexicon name, an elab literal, nor a metavariable, so no input can ever be read as it",
   delimiter_token_not_delimited:
     "{token} is not a surface delimiter; it is only read when whitespace or a delimiter bounds it, so it will run into an adjacent token",
   delimiter_unreachable_name:
@@ -586,6 +607,42 @@ function reportDeadTokens(spec: Spec, diagnostics: Diagnostic[]): void {
 }
 
 /**
+ * A metavariable the language could also read — a notation token, a
+ * bracket, a letter or variable — would make a rule shown with it say
+ * something else (`A ∧ B` with a sentence letter `A`). A warning, since
+ * nothing reads a metavariable back: the shown rule is only misleading.
+ */
+function checkMetavariables(
+  spec: Spec,
+  spans: ReadonlyMap<string, Span>,
+  diagnostics: Diagnostic[],
+): void {
+  const { names, tokens } = surfaceVocabulary(spec);
+
+  for (const sort of spec.sorts.values()) {
+    const span = spans.get(sort.name);
+
+    if (span === undefined) {
+      continue;
+    }
+
+    const { bound, regular } = sort.metavariables;
+
+    for (const name of new Set([...bound, ...regular])) {
+      if (tokens.has(name) || names.has(name)) {
+        report(
+          diagnostics,
+          "metavariable_is_token",
+          { name },
+          span,
+          "warning",
+        );
+      }
+    }
+  }
+}
+
+/**
  * The one token a sort's `@hole` or `@unknown` annotation names, or null
  * without one. The engine refuses a second annotation on the sort, and one
  * that names no token or several; so does this.
@@ -772,13 +829,22 @@ function checkSurfaceDelimiters(
   const literals = new Set(
     [...matchedLiterals(spec)].map(({ token }) => token),
   );
+  // A metavariable is never read, but a shown rule is printed against these
+  // delimiters, and one that delimits sets tight there (`∀𝑥𝒜`, `{𝑥/𝑐}`)
+  // where it would otherwise be spaced off as a possible chunk-mate.
+  const metavariables = new Set(
+    [...spec.sorts.values()].flatMap(
+      ({ metavariables: { bound, regular } }) => [...bound, ...regular],
+    ),
+  );
 
   for (const { entries, span } of declarations) {
     for (const entry of entries) {
       if (
         !vocabulary.tokens.has(entry) &&
         !vocabulary.names.has(entry) &&
-        !literals.has(entry)
+        !literals.has(entry) &&
+        !metavariables.has(entry)
       ) {
         report(diagnostics, "delimiter_unknown", { token: entry }, span);
       }
@@ -1007,6 +1073,7 @@ export function parseSpec(source: string): SpecParse {
         sorts.set(statement.name, {
           foreignAnnotations: foreign,
           hole: sortToken(foreign, "@hole", "hole", diagnostics),
+          metavariables: NO_METAVARIABLES,
           modifiers: statement.modifiers,
           name: statement.name,
           roles: [],
@@ -1245,6 +1312,7 @@ export function parseSpec(source: string): SpecParse {
 
   const juxtaposedBySort = new Map<string, string>();
   const elidedBySort = new Map<string, string>();
+  const metavariableSpans = new Map<string, Span>();
 
   for (const { annotation, span, statement } of attached) {
     switch (annotation.kind) {
@@ -1358,6 +1426,48 @@ export function parseSpec(source: string): SpecParse {
             roles: [...info.roles, annotation.role],
           });
         }
+        break;
+      }
+
+      case "metavariables": {
+        const info =
+          statement.kind === "sort" ? sorts.get(statement.name) : undefined;
+
+        if (info === undefined) {
+          report(diagnostics, "metavariables_target", {}, span);
+          break;
+        }
+
+        if (metavariableSpans.has(info.name)) {
+          report(
+            diagnostics,
+            "metavariables_duplicate",
+            { sort: info.name },
+            span,
+          );
+          break;
+        }
+
+        // A letter once across both lists: a rule with a bound and a
+        // regular binder of the sort could otherwise show both as it.
+        const seen = new Set<string>();
+        const keep = (list: readonly string[]): string[] =>
+          list.filter((name) => {
+            if (seen.has(name)) {
+              report(diagnostics, "metavariable_repeated", { name }, span);
+              return false;
+            }
+            seen.add(name);
+            return true;
+          });
+        const bound = keep(annotation.bound);
+        const regular =
+          annotation.regular === annotation.bound
+            ? bound
+            : keep(annotation.regular);
+
+        metavariableSpans.set(info.name, span);
+        sorts.set(info.name, { ...info, metavariables: { bound, regular } });
         break;
       }
 
@@ -1713,6 +1823,7 @@ export function parseSpec(source: string): SpecParse {
   };
 
   reportDeadTokens(spec, diagnostics);
+  checkMetavariables(spec, metavariableSpans, diagnostics);
   checkSurfaceDelimiters(spec, surfaceDeclarations, diagnostics);
   checkElabLiterals(spec, diagnostics);
   checkHoles(spec, diagnostics);

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+**`@syntax metavariables`.** `--| @syntax metavariables $ 𝒜 ℬ 𝒞 $`,
+on a sort, says what letters a rule's binders of that sort print as where
+a consumer shows the rule itself (MM0 binder names are ASCII: `ph`, `ga`).
+A second math string, as in `delimiter`, splits them by binder kind:
+`$ 𝑥 𝑦 $ $ 𝑡 𝑢 $` gives the bound `{x: s}` binders, then the regular
+`(t: s)` ones. They are on the new **`SortInfo.metavariables`** (`bound`,
+`regular`; type **`Metavariables`**), in order, empty without the
+annotation; which binder takes which letter is the consumer's. The reader
+refuses the annotation off a sort (`metavariables_target`), twice on one
+(`metavariables_duplicate`), and a letter listed twice, in either list
+(`metavariable_repeated`), and warns of a letter the language also reads
+(`metavariable_is_token`). A metavariable may be listed in `@syntax
+delimiter` (it no longer counts as `delimiter_unknown`), so a rule printed
+with it sets the letter tight.
+
 **`import "file";` reads.** The statement is not MM0, but Aufbau and
 mm0-rs join files by it, and the reader refused it as an unknown
 statement. It is now an **`ImportStatement`** (`path`, `pathSpan`, and
