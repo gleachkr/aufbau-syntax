@@ -112,7 +112,11 @@ export interface TermInfo {
    * file supplies. `unfoldDefinitions` reads it.
    */
   readonly definition: Definition | null;
-  /** `@syntax juxtaposed`: adjacency of its sort's leaves denotes it. */
+  /**
+   * `@syntax juxtaposed`: two operands written side by side denote it,
+   * when their sorts fit its two arguments. The arguments and the result
+   * may be three different sorts (`2v`, scalar times vector).
+   */
   readonly juxtaposed: boolean;
   /**
    * `@syntax juxtaposed compound`: a parenthesized group may stand as a
@@ -120,6 +124,12 @@ export interface TermInfo {
    * whenever `juxtaposed` is.
    */
   readonly juxtaposedCompound: boolean;
+  /**
+   * `@syntax juxtaposed bare-application`: an operand in argument
+   * position may be a name applied without brackets (`Fgab`). False
+   * whenever `juxtaposed` is.
+   */
+  readonly juxtaposedBareApplication: boolean;
   readonly name: string;
   /**
    * `@syntax forbid`: the unbracketed connective operands this term
@@ -342,11 +352,19 @@ const TEMPLATES: Record<string, string> = {
     "the literal {literal} is not one chunk — the delimiters read it as {chunks}; write those as separate elements",
   elab_literal_looks_like_capture:
     "the literal {literal} contains ?; a capture is its own element, so write it with spaces around it",
-  juxtaposed_target:
-    "@syntax juxtaposed must sit on a binary term whose arguments and result share one sort",
+  juxtaposed_target: "@syntax juxtaposed must sit on a two-place term",
   juxtaposed_needs_notation:
     "a juxtaposed term needs an infix notation — adjacency inherits its precedence, and the engine cannot read invisibility",
-  juxtaposed_duplicate: "sort {sort} already has a juxtaposed combiner",
+  juxtaposed_duplicate:
+    "sort {sort} is already the result of the juxtaposed term {other}, so a juxtaposed argument of that sort would not know which one to read",
+  juxtaposed_overlap:
+    "{term} and {other} could both take a {left} as their left operand, so adjacency after one would not know which it means",
+  juxtaposed_bare_variadic:
+    "bare-application is ambiguous here: {term} can stand in sort {sort}, and its argument sort {arg} is itself juxtaposed, so it would take every operand that follows",
+  juxtaposed_below_prefix:
+    "the juxtaposed {term} is at precedence {prec}, below {token} at {other}, so a name under {token} cannot take a juxtaposed argument; raise {term} above {other}",
+  juxtaposed_bare_elided:
+    "bare-application is ambiguous here: {term} can stand in sort {sort}, and its argument sort {elided} can be left out, so a following operand could be its argument or the next one",
   elided_target: "@syntax elided must sit on a term with no arguments",
   refusal_target:
     "@syntax forbid must sit on a two-place term with an infix notation",
@@ -1141,6 +1159,7 @@ export function parseSpec(source: string): SpecParse {
               : null,
           juxtaposed: false,
           juxtaposedCompound: false,
+          juxtaposedBareApplication: false,
           name: statement.name,
           refuses: new Set(),
           returnDependencies,
@@ -1311,6 +1330,14 @@ export function parseSpec(source: string): SpecParse {
   // ── Second pass: interpret @syntax annotations now that names resolve.
 
   const juxtaposedBySort = new Map<string, string>();
+  const juxtaposedTerms: {
+    name: string;
+    result: string;
+    left: string;
+    right: string;
+    span: Span;
+  }[] = [];
+  const bareApplicationSpans = new Map<string, Span>();
   const elidedBySort = new Map<string, string>();
   const metavariableSpans = new Map<string, Span>();
 
@@ -1321,15 +1348,16 @@ export function parseSpec(source: string): SpecParse {
           statement.kind === "term" || statement.kind === "def"
             ? terms.get(statement.name)
             : undefined;
-        const regular =
+        const [first, second, ...rest] =
           info === undefined ? [] : regularBinders(info.binders);
         const sort = info?.returnSort ?? "";
 
         if (
           info === undefined ||
           info.binders.length !== 2 ||
-          regular.length !== 2 ||
-          regular.some((binder) => binderSortOf(binder) !== sort)
+          first === undefined ||
+          second === undefined ||
+          rest.length > 0
         ) {
           report(diagnostics, "juxtaposed_target", {}, span);
           break;
@@ -1348,16 +1376,31 @@ export function parseSpec(source: string): SpecParse {
           break;
         }
 
-        if (juxtaposedBySort.has(sort)) {
-          report(diagnostics, "juxtaposed_duplicate", { sort }, span);
+        const other = juxtaposedBySort.get(sort);
+
+        if (other !== undefined) {
+          report(diagnostics, "juxtaposed_duplicate", { sort, other }, span);
           break;
         }
 
         juxtaposedBySort.set(sort, info.name);
+        juxtaposedTerms.push({
+          name: info.name,
+          result: sort,
+          left: binderSortOf(first),
+          right: binderSortOf(second),
+          span,
+        });
+
+        if (annotation.bareApplication) {
+          bareApplicationSpans.set(sort, span);
+        }
+
         terms.set(info.name, {
           ...info,
           juxtaposed: true,
           juxtaposedCompound: annotation.compound,
+          juxtaposedBareApplication: annotation.bareApplication,
         });
         break;
       }
@@ -1638,6 +1681,171 @@ export function parseSpec(source: string): SpecParse {
     for (const sort of [coercion.from, coercion.to]) {
       if (!sorts.has(sort)) {
         report(diagnostics, "unknown_sort", { name: sort }, coercion.span);
+      }
+    }
+  }
+
+  // The sorts `from` coerces to, itself included.
+  const reachable = (from: string): Set<string> => {
+    const seen = new Set<string>([from]);
+    const queue = [from];
+
+    while (queue.length > 0) {
+      const at = queue.shift() as string;
+
+      for (const coercion of coercions) {
+        if (coercion.from === at && !seen.has(coercion.to)) {
+          seen.add(coercion.to);
+          queue.push(coercion.to);
+        }
+      }
+    }
+
+    return seen;
+  };
+  // A sort that coerces to both `a` and `b`, if one does.
+  const meet = (a: string, b: string): string | undefined =>
+    [...sorts.keys()].find((sort) => {
+      const to = reachable(sort);
+
+      return to.has(a) && to.has(b);
+    });
+
+  // Adjacency is an invisible operator, and the left operand's sort alone
+  // says which: no two juxtaposed terms may take the same left operand,
+  // counting coercions. With `mul` on terms and an argument comma on
+  // sequences of them, `Fab` is `F(a·b)` or `F(a, b)`; with scalar and
+  // number products on the left of a number, `klv` is `(kl)v` or
+  // `k(lv)`, and nothing in the text says which.
+  for (const [index, term] of juxtaposedTerms.entries()) {
+    for (const other of juxtaposedTerms.slice(0, index)) {
+      const left = meet(term.left, other.left);
+
+      if (left !== undefined) {
+        report(
+          diagnostics,
+          "juxtaposed_overlap",
+          { term: term.name, other: other.name, left },
+          term.span,
+        );
+        break;
+      }
+    }
+  }
+
+  // A juxtaposed argument is read at its combiner's precedence, as a
+  // prefix notation's operand is, so it cannot stand under a prefix
+  // notation that binds tighter: with the argument comma at 10 under a
+  // quantifier at 40, `∀xRxy` has no reading. Warn where a name taking
+  // the juxtaposed sort could be that prefix notation's operand.
+  for (const term of juxtaposedTerms) {
+    const canonical = notations
+      .filter(
+        (notation) =>
+          notation.term === term.name && isInfixNotation(notation),
+      )
+      .at(-1);
+    const prec =
+      canonical?.form === "simple" && typeof canonical.prec === "number"
+        ? canonical.prec
+        : undefined;
+
+    if (prec === undefined) {
+      continue;
+    }
+
+    const heads = new Set(
+      [...terms.values()]
+        .filter((info) => {
+          // A juxtaposed argument belongs to a name applied without a
+          // notation, over one argument of the juxtaposed sort.
+          const regular = regularBinders(info.binders);
+
+          return (
+            regular.length === 1 &&
+            regular[0] !== undefined &&
+            binderSortOf(regular[0]) === term.result &&
+            !notations.some((notation) => notation.term === info.name)
+          );
+        })
+        .map((info) => info.returnSort),
+    );
+    const under = notations.find((notation) => {
+      if (
+        notation.form !== "simple" ||
+        notation.fixity !== "prefix" ||
+        (typeof notation.prec === "number" && notation.prec <= prec)
+      ) {
+        return false;
+      }
+
+      const operand = regularBinders(
+        terms.get(notation.term)?.binders ?? [],
+      ).at(-1);
+
+      return (
+        operand !== undefined &&
+        [...heads].some((sort) => reachable(sort).has(binderSortOf(operand)))
+      );
+    });
+
+    if (under?.form === "simple") {
+      report(
+        diagnostics,
+        "juxtaposed_below_prefix",
+        {
+          term: term.name,
+          prec: String(prec),
+          token: under.token,
+          other: String(under.prec),
+        },
+        term.span,
+        "warning",
+      );
+    }
+  }
+
+  // Bare application in a glued slot reads a name's arguments off the
+  // operands that follow it; that is ambiguous when one of those
+  // arguments may also be left out — `Fga` is `F(g(a))` or `F(g, a)`
+  // with g's argument elided. Refuse the flag there rather than guess.
+  for (const [sort, span] of bareApplicationSpans) {
+    for (const info of terms.values()) {
+      if (
+        info.name === juxtaposedBySort.get(sort) ||
+        coercions.some((coercion) => coercion.name === info.name) ||
+        !reachable(info.returnSort).has(sort)
+      ) {
+        continue;
+      }
+
+      const argSorts = regularBinders(info.binders).map(binderSortOf);
+      const elided = argSorts.find((argSort) => elidedBySort.has(argSort));
+      // Under the flag a name in the slot opens its own slot over a
+      // juxtaposed argument sort, which takes every operand after it:
+      // `Rhab` is `R(h(a), b)` or `R(h(a, b))`.
+      const variadic = argSorts.find((argSort) =>
+        juxtaposedBySort.has(argSort),
+      );
+
+      if (elided !== undefined) {
+        report(
+          diagnostics,
+          "juxtaposed_bare_elided",
+          { term: info.name, sort, elided },
+          span,
+        );
+        break;
+      }
+
+      if (variadic !== undefined) {
+        report(
+          diagnostics,
+          "juxtaposed_bare_variadic",
+          { term: info.name, sort, arg: variadic },
+          span,
+        );
+        break;
       }
     }
   }

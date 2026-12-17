@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+**One reading of juxtaposition.** A juxtaposed argument (`Rxy`) is now
+read as one expression of the combiner's sort at the combiner's own
+precedence, as MM0 reads a prefix notation's operand, through the same
+invisible operator as free-standing adjacency, instead of by a loop over
+single-token operands. An operand is anything that binds tighter:
+besides variables and constants, a name applied to bracketed arguments
+(`Ff(a)`, the Logic Book's functors) and a postfix application (`Fx'`).
+Precedence alone ends an argument, so an operator that binds tighter
+than the combiner is read into it (`Rab+c` is `R(a, b+c)`, `Fa,b` is
+`F(a,b)`) and a looser one ends it (`Fx ∧ Gy`); and the argument stands
+only where its context admits that precedence, needing brackets
+elsewhere (`needs_parentheses`). **An argument comma must therefore sit
+above the connectives, `=` and the quantifiers**: a spec with its comma
+below them, as the forallx specs had at 10, no longer reads `∀xRxy`, and
+the reader warns of it (**`juxtaposed_below_prefix`**). The bundled
+Magnus spec's comma is now at 70. Display leaves a juxtaposed
+application's argument open at the combiner's precedence and brackets it
+where a following operator would be read in (`h(a) + b`, not `ha+b`).
+
+An unbracketed application in an argument is refused (`Ffa`) unless the
+combiner carries the new flag **`@syntax juxtaposed bare-application`**
+(`TermInfo` gains `juxtaposedBareApplication`); the reader refuses the
+flag where an argument sort is elided (`juxtaposed_bare_elided`) or is
+itself juxtaposed (**`juxtaposed_bare_variadic`**). Display glues the
+same operands back (`Ff(a)`, `Rx'y`) and prints bare application under
+the flag.
+
+**Juxtaposition across sorts.** A juxtaposed term need no longer be
+`S × S → S`: its two arguments and its result may be three sorts
+(`kv` for scalar times vector, `Rxyz` over a `cons (t: tm) (s: seq)`
+list). The left operand's sort chooses the combiner: the reader refuses
+two juxtaposed terms that take the same left operand, counting coercions
+(**`juxtaposed_overlap`**), so each is an invisible operator of its own
+and precedence treats it as it would a written one. With a product on
+terms and an argument comma on sequences of them, `Fab` had two readings,
+and the printer could write one that read back as the other.
+`juxtaposed_target` now asks only for a two-place term, and
+`juxtaposed_duplicate` (one combiner per result sort) names the other
+term. An argument's operands fold along the notation's associativity,
+`infixr` included, in reading and in display.
+
 **`@syntax metavariables`.** `--| @syntax metavariables $ 𝒜 ℬ 𝒞 $`,
 on a sort, says what letters a rule's binders of that sort print as where
 a consumer shows the rule itself (MM0 binder names are ASCII: `ph`, `ga`).

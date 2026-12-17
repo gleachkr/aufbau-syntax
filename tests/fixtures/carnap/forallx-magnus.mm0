@@ -185,7 +185,7 @@ term snil: seq;
 --| @syntax juxtaposed
 --| @acui seq_assoc _ snil _
 term scomma (sq tq: seq): seq;
-infixl scomma: $,$ prec 10;
+infixl scomma: $,$ prec 60;
 
 -- The predicate letters; nullary use (a sentence letter) is the elided
 -- empty sequence.

@@ -311,7 +311,7 @@ coercion t2s: tm > seq;
 term snil: seq;
 --| @syntax juxtaposed
 term scomma (sq tq: seq): seq;
-infixl scomma: $,$ prec 10;
+infixl scomma: $,$ prec 60;
 
 term A (sq: seq): wff;
 term B (sq: seq): wff;
@@ -705,7 +705,7 @@ axiom tb_close (ga: ctx) (ph: wff): $ focus ga at (ph ; ¬ ph) $;
 -- exactly where a step on its row is above it.
 --| @syntax role tree.mark
 term chk (ph: wff): ctx;
-prefix chk: $✓$ prec max;
+prefix chk: $✓$ prec 59;
 --| @syntax role tree.mark.instance
 term chki (ph ps: wff): ctx;
 notation chki (ph ps: wff): ctx = ($✓ᵢ$:max) ph ($↦$:0) ps;

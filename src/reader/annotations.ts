@@ -10,8 +10,8 @@
  * know.
  *
  * Attachment rules (checked by the spec builder, not here):
- *   - `juxtaposed` attaches to a binary term whose arguments and result
- *     share one sort (adjacency of that sort's expressions denotes it);
+ *   - `juxtaposed` attaches to a two-place term (two operands written
+ *     side by side denote it, when their sorts fit its arguments);
  *   - `elided` attaches to a nullary term (supplied when an argument of
  *     its sort is missing, dropped again when printing);
  *   - `role` attaches to a `sort`, a `term`, a `def`, an `axiom`, or a
@@ -124,11 +124,19 @@ export type SyntaxAnnotation =
       /**
        * `@syntax juxtaposed compound`: a parenthesized group may stand as
        * a glue operand in argument position (`F(x)(y)`, `(lambda x)a`),
-       * not just a single self-delimiting token. Opt-in, because under a
-       * variadic sequence with an elided unit the group is already
-       * spoken for — it is parenthesized application.
+       * as any other operand does. Opt-in, because where names apply to
+       * bracketed arguments a group after one has two plausible owners:
+       * `Ff(a)(b)` could be `f` applied further or `F`'s next argument.
        */
       readonly compound: boolean;
+      /**
+       * `@syntax juxtaposed bare-application`: a name applied without
+       * brackets may stand as an operand in argument position (`Fgab`
+       * for `F(g(a,b))`). Without it, an application there takes its
+       * arguments bracketed (`Fg(a,b)`), as MM0 itself requires of an
+       * application in an argument slot.
+       */
+      readonly bareApplication: boolean;
     }
   | {
       readonly kind: "lint";
@@ -203,7 +211,7 @@ const TEMPLATES: Record<string, string> = {
   syntax_unknown_subcommand: "unknown @syntax subcommand {subcommand}",
   syntax_bad_flag: "@syntax {flag} takes no arguments",
   syntax_bad_juxtaposed:
-    "@syntax juxtaposed takes nothing, or the single flag compound",
+    "@syntax juxtaposed takes nothing, or the flags compound and bare-application, each at most once",
   syntax_bad_forbid: "@syntax forbid wants one or more of: {known}",
   syntax_bad_brackets:
     "bracket pairs come as: <open> <close> [<open> <close>…]",
@@ -367,15 +375,21 @@ export function parseSyntaxAnnotation(
 
   switch (subcommand) {
     case "juxtaposed": {
-      if (words.length === 1) {
-        return ok({ kind: "juxtaposed", compound: false });
+      const flags = words.slice(1);
+      const known = ["compound", "bare-application"];
+
+      if (
+        flags.some((flag) => !known.includes(flag)) ||
+        new Set(flags).size !== flags.length
+      ) {
+        return fail("syntax_bad_juxtaposed", {}, span);
       }
 
-      if (words.length === 2 && words[1] === "compound") {
-        return ok({ kind: "juxtaposed", compound: true });
-      }
-
-      return fail("syntax_bad_juxtaposed", {}, span);
+      return ok({
+        kind: "juxtaposed",
+        compound: flags.includes("compound"),
+        bareApplication: flags.includes("bare-application"),
+      });
     }
 
     case "elided": {

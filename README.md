@@ -55,8 +55,9 @@ One spec file per textbook system; no code per system.
    extended by declared conventions only: variant grouping pairs, a closed
    set of lints, per-connective `forbid` lists refusing unbracketed
    operands, per-term `elided` (bare `P` is
-   `P(snil)`) and `juxtaposed` (adjacency at a sort denotes its combiner —
-   `Rxy` in argument position, `ab` for `a*b` free-standing) flags, and
+   `P(snil)`) and `juxtaposed` (adjacency of two operands denotes the combiner their
+   sorts fit — `Rxy` in argument position, `ab` for `a*b` free-standing,
+   `kv` for scalar times vector) flags, and
    `postfix` notations, which MM0 cannot declare (`x'` for successor).
 5. **Printer** — last-declared notation is canonical, save that display
    prefers a postfix one and engine text never writes one; minimal

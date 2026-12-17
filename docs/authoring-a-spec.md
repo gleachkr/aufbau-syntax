@@ -149,7 +149,7 @@ for its turn: undeclare the letters and spell adjacency out.
    --| @syntax elided
    term snil: seq;
    term scomma (s t: seq): seq;
-   infixl scomma: $,$ prec 10;
+   infixl scomma: $,$ prec 60;
    ```
 
 4. **The letters** — ordinary declarations, one per letter the language
@@ -181,8 +181,11 @@ for its turn: undeclare the letters and spell adjacency out.
    combiner (`--| @syntax juxtaposed` on `scomma`): adjacency at `seq`
    then denotes it, and `Rxy` parses — as does free-standing adjacency
    anywhere an expression of the sort stands (`ab` for `a*b` in an
-   algebra spec), at the combiner's own infix precedence, which must
-   therefore sit *above* the predicates over its sort. Nothing is said
+   algebra spec), at the combiner's own infix precedence. An argument is
+   read at that precedence, as a prefix notation's operand is, so it
+   must sit *above* the connectives, the predicates over its sort, and
+   any prefix notation an atom can stand under (a quantifier, negation):
+   the reader warns when it does not. Nothing is said
    per letter — but the letters must be delimiters, or there is no
    adjacency to read: it takes step 1 and step 7 together.
 

@@ -11,9 +11,10 @@
  *      an unbracketed connective operand of the named shape, whatever
  *      associativity would otherwise allow (`P → Q → R` and `P ∧ Q → R`
  *      are both errors under forallx);
- *   3. **Adjacency** — a sort's `@syntax juxtaposed` combiner is an
- *      invisible infix operator: two adjacent expressions of its sort
- *      denote it (`ab` for `a*b`, `gf` for `g∘f`), at the precedence and
+ *   3. **Adjacency** — a `@syntax juxtaposed` combiner is an invisible
+ *      infix operator, chosen by the left operand's sort: two adjacent
+ *      expressions whose sorts fit it denote it (`ab` for `a*b`, `gf` for
+ *      `g∘f`, `kv` for a scalar times a vector), at the precedence and
  *      associativity of the combiner's canonical infix notation;
  *   4. **Lints** — the closed set of post-parse checks
  *      (`parenthesize-binary-only`, `closed-sentences`).
@@ -29,7 +30,12 @@
  * two surface-side supersets in front of it: a lexicon name applied to
  * bracketed arguments (`S(x)`, `R(a,b)`), or elided-bare, or glued to
  * juxtaposed arguments, counts as `expression(max)`, so a textbook's
- * `F(a)` can sit anywhere an atom can. A token that is both a notation
+ * `F(a)` can sit anywhere an atom can — except that a juxtaposed argument
+ * is read as a prefix notation's operand is, at the combiner's precedence
+ * (extension 3), and so stands only where that precedence may. Its
+ * operands are whatever binds tighter — `Rf(a)x'` — with an unbracketed
+ * application refused there unless the combiner says
+ * `bare-application`. A token that is both a notation
  * and a lexicon name (Calgary's `A`) is disambiguated by backtracking,
  * notation reading first.
  *
@@ -237,10 +243,14 @@ export class SurfaceLanguage {
   readonly postfixes = new Map<string, PostfixEntry>();
   readonly closeOf = new Map<string, string>();
   readonly closers = new Set<string>();
-  /** Per sort, its `@syntax juxtaposed` combiner — adjacency's meaning. */
+  /**
+   * Per sort, the `@syntax juxtaposed` combiner that builds it: what a
+   * juxtaposed argument of that sort reads (`Rxy`). The reader allows one
+   * per result sort, and no two that accept the same pair of operands.
+   */
   readonly juxtaposedOf = new Map<string, TermInfo>();
   /**
-   * Per sort, the operator the adjacency arc stands in for: the
+   * Per result sort, the operator the adjacency arc stands in for: the
    * combiner's canonical (last-declared) infix notation's entry. The arc
    * is that operator, written as nothing — same precedence, same
    * associativity — which is what keeps `ab⁻¹` and `a*b⁻¹` one tree.
@@ -810,6 +820,14 @@ class Parse {
    * not a stray `(` after the sentence letter F.
    */
   private bestTrialFailure: { end: number; diag: Diagnostic } | null = null;
+  /**
+   * Set while a juxtaposed argument slot is being read — `Fxy`'s `xy` —
+   * and cleared again inside brackets, which delimit their own
+   * expression. Precedence alone says where a slot ends; this only
+   * records that a name's arguments must be bracketed inside one, unless
+   * the combiner allows bare application.
+   */
+  private glueSlot: { combiner: TermInfo } | null = null;
 
   constructor(
     private readonly lang: SurfaceLanguage,
@@ -1109,9 +1127,10 @@ class Parse {
    * juxtaposed` combiner without an operator having been written — `ab`
    * for `a*b`, `gf` for `g∘f`. The arc is the combiner's canonical infix
    * notation spelled as nothing, so it binds exactly as the written
-   * operator would ({@link SurfaceLanguage.adjacencyOf}); the sort guard
-   * is what keeps two adjacent *formulas* apart in a spec whose combiner
-   * lives at the term level.
+   * operator would ({@link SurfaceLanguage.adjacencyOf}). The reader
+   * allows one juxtaposed term per left operand sort, so the sort of
+   * `left` alone says which operator this is — and keeps two adjacent
+   * *formulas* apart in a spec whose combiner lives at the term level.
    *
    * Offered, never insisted on: the right-hand side runs under a quiet
    * attempt, and any failure — nothing parseable there, a sort that will
@@ -1128,40 +1147,22 @@ class Parse {
 
     if (
       point.atEnd ||
-      !point.readings.some((reading) => this.isViablePrimary(reading))
+      (this.glueSlot !== null
+        ? !this.startsOperand(this.glueSlot.combiner)
+        : !point.readings.some((reading) => this.isViablePrimary(reading)))
     ) {
       return null;
     }
 
-    // Candidate combiners nearest coercion first, so a leaf eligible for
-    // two sorts glues at the closest one — deterministic, like every
-    // other ordered alternative in this parser.
-    const candidates = [...this.lang.adjacencyOf.entries()]
-      .map(([sort, entry]) => ({
-        entry,
-        path: this.lang.coerce(left.sort, sort),
-      }))
-      .filter(
-        (
-          candidate,
-        ): candidate is { entry: InfixEntry; path: readonly string[] } =>
-          candidate.path !== null,
-      )
-      .sort((a, b) => a.path.length - b.path.length);
+    const entry = [...this.lang.adjacencyOf.values()].find(
+      (candidate) =>
+        this.lang.coerce(left.sort, binderSort(candidate.info.binders[0])) !==
+        null,
+    );
 
-    for (const { entry } of candidates) {
-      if (entry.prec < min) {
-        continue;
-      }
-
-      const glued = this.attemptQuiet(() => this.glueRight(left, entry));
-
-      if (glued !== null) {
-        return glued;
-      }
-    }
-
-    return null;
+    return entry === undefined || entry.prec < min
+      ? null
+      : this.attemptQuiet(() => this.glueRight(left, entry));
   }
 
   /** One adjacency trial: the invisible operator's right-hand side. */
@@ -1339,7 +1340,7 @@ class Parse {
   ): Term | null {
     this.position = start + openLength;
 
-    const inner = this.parseExpr(0);
+    const inner = this.unglued(() => this.parseExpr(0));
 
     if (inner === null) {
       return null;
@@ -1659,7 +1660,7 @@ class Parse {
       // A bound binder is filled positionally, by a variable of its sort —
       // `sb x t p`, `all x p` — as in every MM0 application.
       if (binder.binds) {
-        if (min > APPLICATION_PRECEDENCE) {
+        if (min > APPLICATION_PRECEDENCE || this.bareRefused()) {
           return this.report(
             "needs_parentheses",
             { token: reading.name },
@@ -1684,8 +1685,11 @@ class Parse {
       // annotations the engine never sees: engine text writes every
       // argument, so `U sq` there is `U` applied to `sq`, as MM0 reads it.
       const surface = this.mode !== "engine";
+      // Inside a juxtaposed slot an unbracketed application is refused
+      // (unless the combiner allows it), and a name's own glued argument
+      // is one: `Fgab` is not `F(g(a,b))` unless the spec says so.
       const combiner =
-        surface && argBinders.length === 1
+        surface && argBinders.length === 1 && !this.bareRefused()
           ? this.lang.juxtaposedOf.get(target)
           : undefined;
       const point = this.at(this.position);
@@ -1705,7 +1709,7 @@ class Parse {
       ) {
         this.position = point.start + openReading.length;
 
-        const arg = this.parseExpr(0);
+        const arg = this.unglued(() => this.parseExpr(0));
 
         if (arg === null) {
           return null;
@@ -1739,49 +1743,50 @@ class Parse {
         continue;
       }
 
-      // Juxtaposed gluing — `Fxy`, the pre-2019 forallx shape. Operands
-      // (self-delimiting single-token expressions, plus parenthesized
-      // groups under a compound combiner) are consumed greedily while
-      // they coerce into the argument sort; several fold through the
-      // sort's declared combiner.
-      if (combiner !== undefined) {
-        const leaves: Term[] = [];
+      // A juxtaposed argument — `Fxy`, the pre-2019 forallx shape — is an
+      // expression of the argument sort read at the combiner's own
+      // precedence, as MM0 reads a prefix notation's operand: the
+      // adjacency arc folds its operands exactly as it does free-standing,
+      // an operand is anything that binds tighter than the arc (a
+      // variable, a constant, `f(a)`, `x'`), and an operator that binds
+      // looser ends it. Like a prefix notation, it stands only where the
+      // context admits its precedence; where it does not, the argument
+      // needs brackets. When nothing that could start an operand follows,
+      // fall through to elision, so a bare letter can still be a sentence
+      // letter.
+      const arc =
+        combiner === undefined
+          ? undefined
+          : this.lang.adjacencyOf.get(combiner.returnSort);
 
-        for (;;) {
-          const leaf = this.glueOperand(target, combiner.juxtaposedCompound);
-
-          if (leaf === null) {
-            break;
-          }
-
-          leaves.push(leaf);
+      if (
+        combiner !== undefined &&
+        arc !== undefined &&
+        this.startsOperand(combiner)
+      ) {
+        if (min > arc.prec) {
+          return this.report(
+            "needs_parentheses",
+            { token: reading.name },
+            { start, end: start + reading.length },
+          );
         }
 
-        const first = leaves[0];
+        // A slot that fails where the letter could stand alone is not the
+        // writer's error: it must not displace the one they made.
+        const elidable = surface && this.lang.elidedOf.has(target);
+        const read = (): Term | null =>
+          this.parseGlueSlot(target, combiner, arc.prec);
+        const slot = elidable ? this.attempt(read) : read();
 
-        if (first !== undefined) {
-          let folded = first;
-
-          for (const leaf of leaves.slice(1)) {
-            folded = {
-              kind: "app",
-              term: combiner.name,
-              args: [folded, leaf],
-              bindings: combiner.bindings,
-              sort: combiner.returnSort,
-              span: { start: folded.span.start, end: leaf.span.end },
-              grouped: false,
-              fixity: null,
-              prec: null,
-              token: null,
-            };
-          }
-
-          args.push(folded);
+        if (slot !== null) {
+          args.push(slot);
           continue;
         }
-        // No operand at all: fall through to elision, so a bare letter
-        // can still be a sentence letter in a juxtaposed dialect.
+
+        if (!elidable) {
+          return null;
+        }
       }
 
       const elided = surface ? this.lang.elidedOf.get(target) : undefined;
@@ -1806,7 +1811,7 @@ class Parse {
       // max slot — another application's argument, a prefix notation's
       // intermediate argument: `succ succ x` is refused here just as the
       // engine refuses it, and `succ (succ x)` is the spelling.
-      if (min > APPLICATION_PRECEDENCE) {
+      if (min > APPLICATION_PRECEDENCE || this.bareRefused()) {
         return this.report(
           "needs_parentheses",
           { token: reading.name },
@@ -1844,120 +1849,70 @@ class Parse {
   }
 
   /**
-   * One juxtaposed operand: a self-delimiting single-token expression — a
-   * variable, a nullary lexicon name, or a nullary notation (an
-   * empty-set-style constant) — whose sort coerces into the target.
-   *
-   * Under `@syntax juxtaposed compound`, a parenthesized group is an
-   * operand too — `F(x)(y)`, `(lambda x)a`. That stays opt-in rather
-   * than general because under a variadic sequence with an elided unit
-   * (Magnus's `seq`) a group is already spoken for: `P(Q)` is
-   * parenthesized application, and a second reading of the same text is
-   * exactly the ambiguity this parser exists to refuse.
+   * Whether an operand of a juxtaposed slot could start here: a reading
+   * that begins an expression. Under a non-compound combiner a bracket is
+   * not one — in argument position it is application syntax, read before
+   * the slot is ever tried.
    */
-  private glueOperand(target: string, compound: boolean): Term | null {
+  private startsOperand(combiner: TermInfo): boolean {
     const point = this.at(this.position);
 
-    for (const reading of point.readings) {
-      if (compound && reading.kind === "token") {
-        const close = this.lang.closeOf.get(reading.token);
+    return (
+      !point.atEnd &&
+      point.readings.some(
+        (reading) =>
+          this.isViablePrimary(reading) &&
+          !(
+            reading.kind === "token" &&
+            this.lang.closeOf.has(reading.token) &&
+            !combiner.juxtaposedCompound
+          ),
+      )
+    );
+  }
 
-        if (close !== undefined) {
-          const group = this.attemptQuiet(() => {
-            const inner = this.parseGroup(point.start, close, reading.length);
+  /**
+   * A juxtaposed argument slot: one expression of `target`, read at the
+   * combiner's precedence with {@link glueSlot} set, so operands fold
+   * through the adjacency arc and a looser operator ends the slot.
+   */
+  private parseGlueSlot(
+    target: string,
+    combiner: TermInfo,
+    prec: number,
+  ): Term | null {
+    const saved = this.glueSlot;
 
-            return inner === null ? null : this.coerceTerm(inner, target);
-          });
+    this.glueSlot = { combiner };
 
-          if (group !== null) {
-            return group;
-          }
+    try {
+      const slot = this.parseExpr(prec);
 
-          continue;
-        }
-      }
-
-      if (reading.kind === "name") {
-        if (reading.ref.kind === "var") {
-          if (this.lang.coerce(reading.ref.sort, target) === null) {
-            continue;
-          }
-
-          this.position = point.start + reading.length;
-
-          return this.coerceOrReport(
-            {
-              kind: "variable",
-              name: reading.name,
-              sort: reading.ref.sort,
-              span: { start: point.start, end: this.position },
-              grouped: false,
-              binder: false,
-            },
-            target,
-          );
-        }
-
-        const info = this.lang.spec.terms.get(reading.ref.term);
-
-        if (
-          info === undefined ||
-          info.binders.some((binder) => !binder.binds) ||
-          this.lang.coerce(info.returnSort, target) === null
-        ) {
-          continue;
-        }
-
-        this.position = point.start + reading.length;
-
-        return this.coerceOrReport(
-          {
-            kind: "app",
-            term: info.name,
-            args: [],
-            bindings: info.bindings,
-            sort: info.returnSort,
-            span: { start: point.start, end: this.position },
-            grouped: false,
-            fixity: null,
-            prec: null,
-            token: null,
-          },
-          target,
-        );
-      }
-
-      const head = this.lang.heads.get(reading.token);
-
-      // A constant, declared either way: `notation zero: tm = ($0$:max)` or
-      // `prefix zero: $0$ prec max`.
-      if (
-        head !== undefined &&
-        (head.kind === "prefix" || head.parts.length === 0) &&
-        head.info.binders.length === 0 &&
-        this.lang.coerce(head.info.returnSort, target) !== null
-      ) {
-        this.position = point.start + reading.length;
-
-        return this.coerceOrReport(
-          {
-            kind: "app",
-            term: head.info.name,
-            args: [],
-            bindings: head.info.bindings,
-            sort: head.info.returnSort,
-            span: { start: point.start, end: this.position },
-            grouped: false,
-            fixity: head.kind === "prefix" ? "prefix" : "general",
-            prec: null,
-            token: reading.token,
-          },
-          target,
-        );
-      }
+      return slot === null ? null : this.coerceOrReport(slot, target);
+    } finally {
+      this.glueSlot = saved;
     }
+  }
 
-    return null;
+  /** Whether an unbracketed application is refused where we stand. */
+  private bareRefused(): boolean {
+    return (
+      this.glueSlot !== null &&
+      !this.glueSlot.combiner.juxtaposedBareApplication
+    );
+  }
+
+  /** Run `body` outside any juxtaposed slot: brackets delimit their own. */
+  private unglued<T>(body: () => T): T {
+    const saved = this.glueSlot;
+
+    this.glueSlot = null;
+
+    try {
+      return body();
+    } finally {
+      this.glueSlot = saved;
+    }
   }
 
   // ── lints ─────────────────────────────────────────────────────────────

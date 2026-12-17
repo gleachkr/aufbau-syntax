@@ -145,7 +145,7 @@ coercion t2s: tm > seq;
 term snil: seq;
 --| @syntax juxtaposed
 term scomma (s t: seq): seq;
-infixl scomma: $,$ prec 10;
+infixl scomma: $,$ prec 60;
 term F (s: seq): wff;
 term G (s: seq): wff;
 term H (s: seq): wff;

@@ -110,7 +110,7 @@ coercion n2t: name > tm;
 term snil: seq;
 --| @syntax juxtaposed
 term scomma (s t: seq): seq;
-infixl scomma: $,$ prec 10;
+infixl scomma: $,$ prec 60;
 --| @syntax role predicate
 term F (s: seq): wff;
 term G (s: seq): wff;
@@ -318,7 +318,7 @@ notation box (a: wff): wff = ($box[$:max) a ($]$:0);`;
     expect(ids(duplicated)).toEqual(["elab_duplicate_capture"]);
   });
 
-  test("juxtaposed demands a binary homogeneous term with a notation", () => {
+  test("juxtaposed demands a two-place term with a notation", () => {
     const onSort = parseSpec(`--| @syntax juxtaposed\n${WFF}`);
     expect(ids(onSort)).toEqual(["juxtaposed_target"]);
 
@@ -327,10 +327,11 @@ notation box (a: wff): wff = ($box[$:max) a ($]$:0);`;
     );
     expect(ids(onUnary)).toEqual(["juxtaposed_target"]);
 
+    // The two arguments and the result may be three different sorts.
     const mixedSorts = parseSpec(
       `${WFF}sort tm;\n--| @syntax juxtaposed\nterm eq (s t: tm): wff;\ninfixl eq: $=$ prec 50;`,
     );
-    expect(ids(mixedSorts)).toEqual(["juxtaposed_target"]);
+    expect(ids(mixedSorts)).toEqual([]);
 
     // No notation: the engine could never read what adjacency means.
     const unnotated = parseSpec(
@@ -350,6 +351,36 @@ notation box (a: wff): wff = ($box[$:max) a ($]$:0);`;
         "--| @syntax juxtaposed\nterm b (p q: wff): wff;\ninfixl b: $*$ prec 40;",
     );
     expect(ids(twice)).toEqual(["juxtaposed_duplicate"]);
+  });
+
+  test("no two juxtaposed terms take the same left operand", () => {
+    const SORTS = `${WFF}sort tm;\nsort seq;\nterm one (t: tm): seq;\ncoercion one: tm > seq;\n`;
+    const SEQ =
+      "--| @syntax juxtaposed\nterm sc (s t: seq): seq;\ninfixl sc: $,$ prec 10;\n";
+
+    // `ab` over terms is a product, and also a sequence of two.
+    const product = parseSpec(
+      `${SORTS}${SEQ}--| @syntax juxtaposed\nterm mul (s t: tm): tm;\ninfixl mul: $*$ prec 70;`,
+    );
+    expect(ids(product)).toEqual(["juxtaposed_overlap"]);
+    expect(product.diagnostics[0]?.message).toBe(
+      "mul and sc could both take a tm as their left operand, so adjacency after one would not know which it means",
+    );
+
+    // A scalar product and a product of scalars both follow a scalar:
+    // `klv` is `(kl)v` or `k(lv)`, whatever the right operands' sorts.
+    const scalar = parseSpec(
+      `${SORTS}sort vec;\n--| @syntax juxtaposed\nterm smul (k: tm) (v: vec): vec;\ninfixr smul: $.$ prec 70;\n` +
+        "--| @syntax juxtaposed\nterm nmul (k l: tm): tm;\ninfixl nmul: $*$ prec 80;",
+    );
+    expect(ids(scalar)).toEqual(["juxtaposed_overlap"]);
+
+    // Left sorts that nothing coerces to both: no overlap.
+    const apart = parseSpec(
+      `${SORTS}sort vec;\nsort num;\n--| @syntax juxtaposed\nterm smul (k: tm) (v: vec): vec;\ninfixr smul: $.$ prec 70;\n` +
+        "--| @syntax juxtaposed\nterm dot (v w: vec): num;\ninfixl dot: $*$ prec 50;",
+    );
+    expect(ids(apart)).toEqual([]);
   });
 
   test("juxtaposed takes the compound flag, and nothing else", () => {

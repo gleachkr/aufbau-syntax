@@ -43,7 +43,11 @@
 import { adjoin, type DelimiterRules } from "./delimiters.js";
 import { delaborate, delaborateTracked, type Elaborated } from "./elab.js";
 import { generalParts, precNum, type SurfaceLanguage } from "./parse.js";
-import { isInfixNotation, isPostfixNotation } from "./reader/spec.js";
+import {
+  isInfixNotation,
+  isPostfixNotation,
+  type TermInfo,
+} from "./reader/spec.js";
 import type { Term } from "./term.js";
 
 export type PrintMode = "display" | "engine";
@@ -477,6 +481,12 @@ interface Printed extends Laid {
    * name, a constant.
    */
   readonly tail: number;
+  /**
+   * The same term printed with both edges closed, for a slot this piece
+   * would not fit bare: a juxtaposed application `ha` leaves its argument
+   * open, and `h(a)` reads better there than `(ha)`. Built only if asked.
+   */
+  readonly closed?: () => Printed;
 }
 
 function atom(text: Laid): Printed {
@@ -496,8 +506,17 @@ function fit(
   next: number | null,
   path: readonly number[],
 ): Printed {
-  return piece.head >= min && (next === null || next < piece.tail)
-    ? piece
+  const fits = (candidate: Printed): boolean =>
+    candidate.head >= min && (next === null || next < candidate.tail);
+
+  if (fits(piece)) {
+    return piece;
+  }
+
+  const closed = piece.closed?.();
+
+  return closed !== undefined && fits(closed)
+    ? closed
     : atom(bracketed(printer, path, piece));
 }
 
@@ -768,6 +787,8 @@ function displayApplication(
   printer: Printer,
   term: Term & { kind: "app" },
   path: readonly number[],
+  slot: TermInfo | null = null,
+  glue = true,
 ): Printed {
   const { lang } = printer;
   const head = laid(term.term, path, "name");
@@ -796,59 +817,99 @@ function displayApplication(
       return atom(head);
     }
 
-    const combiner = lang.juxtaposedOf.get(sole.sort);
+    // Inside another name's glued slot, this name's own glued argument
+    // would be an unbracketed application: only `bare-application`
+    // admits one, and otherwise its argument keeps its brackets.
+    const combiner =
+      glue && (slot === null || slot.juxtaposedBareApplication)
+        ? lang.juxtaposedOf.get(sole.sort)
+        : undefined;
 
     if (combiner !== undefined) {
-      // The parser folds glued leaves to the left, so only a left-nested
-      // tree flattens back into itself: `Rxyz` is `R((x,y),z)`, and a
-      // right operand that is itself a combination keeps its brackets.
+      // The parser folds glued leaves along the combiner's associativity,
+      // so only a tree nested that way flattens back into itself: `Rxyz`
+      // is `R((x,y),z)` under an infixl comma, `cons(x, cons(y, z))`
+      // under an infixr one, and an operand on the other side that is
+      // itself a combination keeps its brackets.
+      const fixity = lang.adjacencyOf.get(combiner.returnSort)?.fixity;
       const leaves: Laid[] = [];
+      const leaf = (node: Term, from: readonly number[]): boolean => {
+        const [at, atPath] = peeled(lang, node, from);
+
+        if (at.kind === "app" && at.term === combiner.name) {
+          return false;
+        }
+
+        const laidLeaf = glueLeaf(printer, combiner, at, atPath);
+
+        if (laidLeaf === null) {
+          return false;
+        }
+
+        leaves.push(laidLeaf);
+        return true;
+      };
       const flatten = (node: Term, from: readonly number[]): boolean => {
         const [at, atPath] = peeled(lang, node, from);
 
         if (at.kind !== "app" || at.term !== combiner.name) {
-          if (!glueLeaf(at)) {
-            return false;
-          }
-
-          leaves.push(display(printer, at, false, atPath));
-          return true;
+          return leaf(at, atPath);
         }
 
         const [left, right] = at.args;
-        const [last, lastPath] =
-          right === undefined
-            ? [undefined, atPath]
-            : peeled(lang, right, [...atPath, 1]);
 
-        if (
-          left === undefined ||
-          last === undefined ||
-          (last.kind === "app" && last.term === combiner.name) ||
-          !glueLeaf(last) ||
-          !flatten(left, [...atPath, 0])
-        ) {
-          return false;
-        }
-
-        leaves.push(display(printer, last, false, lastPath));
-        return true;
+        return (
+          left !== undefined &&
+          right !== undefined &&
+          (fixity === "infixl" ? flatten : leaf)(left, [...atPath, 0]) &&
+          (fixity === "infixr" ? flatten : leaf)(right, [...atPath, 1])
+        );
       };
 
-      // Glue only when every leaf is itself glueable — a single token the
-      // parser would consume back. A compound element falls back to the
-      // parenthesized form.
-      if (
-        flatten(sole, [...path, 0]) &&
-        leaves.every((leaf) => glueablePiece(lang, leaf.text))
-      ) {
-        return atom(setTight(printer, path, head, ...leaves));
+      // Glue only when every leaf is one the slot reads back whole; a
+      // compound element falls back to the parenthesized form.
+      // The argument is read at the combiner's precedence, as a prefix
+      // notation's operand is: the application stands only where that
+      // precedence may, and an operator at least as tight written after
+      // it is read into the argument (`ha+b` is `h(a+b)` when `+` binds
+      // tighter than the comma). Where either would bite, the bracketed
+      // form stands instead.
+      if (flatten(sole, [...path, 0])) {
+        const prec = lang.adjacencyOf.get(combiner.returnSort)?.prec;
+
+        return {
+          ...setTight(printer, path, head, ...leaves),
+          head: prec ?? TIGHTEST,
+          tail: prec ?? TIGHTEST,
+          closed: () => displayApplication(printer, term, path, slot, false),
+        };
       }
     }
   }
 
   const binders = lang.spec.terms.get(term.term)?.binders ?? [];
   const binds = term.args.some((_, at) => binders[at]?.binds === true);
+
+  // Bare application in a slot that allows it: `gab`, each argument at
+  // max, as MM0 application reads them — `f(a)` stays bracketed there.
+  if (slot?.juxtaposedBareApplication === true) {
+    const bareArgs = term.args.map((arg, at) =>
+      fit(
+        printer,
+        display(printer, arg, false, [...path, at]),
+        TIGHTEST,
+        null,
+        [...path, at],
+      ),
+    );
+
+    return {
+      ...setTight(printer, path, head, ...bareArgs),
+      head: APPLICATION_PRECEDENCE,
+      tail: TIGHTEST,
+    };
+  }
+
   const pieces = term.args.map((arg, at) =>
     binders[at]?.binds === true
       ? display(printer, arg, false, [...path, at])
@@ -869,15 +930,68 @@ function displayApplication(
 }
 
 /**
- * Whether the glue reader takes `term` back as one leaf of `Rxy`: a
- * variable or a constant, never an applied notation — `x'` or `-x` glued
- * would read as `x` and then a stray token.
+ * `term` printed as one operand of a juxtaposed argument slot (`Rxy`), or
+ * null when the slot would not read it back whole. The slot is read at
+ * the combiner's precedence, so an operand is anything tighter that does
+ * not need a space inside it: a variable or a constant, a name applied
+ * to bracketed arguments (`f(a)`, bare `fa` under `bare-application`),
+ * and a postfix application of such an operand (`x'`). A prefix
+ * application is not: its token may also be a written infix (`a-x`).
  */
-function glueLeaf(term: Term): boolean {
-  return (
+function glueLeaf(
+  printer: Printer,
+  combiner: TermInfo,
+  term: Term,
+  path: readonly number[],
+): Laid | null {
+  const { lang } = printer;
+  const whole = (piece: Laid): Laid | null =>
+    /\s/.test(piece.text) ? null : piece;
+
+  if (
     term.kind === "variable" ||
     (term.kind === "app" && term.args.length === 0)
-  );
+  ) {
+    const piece = display(printer, term, false, path);
+
+    return glueablePiece(lang, piece.text) ? piece : null;
+  }
+
+  if (term.kind !== "app") {
+    return null;
+  }
+
+  const notation = lang.canonical.get(term.term);
+
+  if (notation === undefined) {
+    return whole(displayApplication(printer, term, path, combiner));
+  }
+
+  const arc = lang.adjacencyOf.get(combiner.returnSort);
+
+  if (isPostfixNotation(notation) && arc !== undefined) {
+    const operandTerm = term.args[0];
+
+    if (operandTerm === undefined || precNum(notation.prec) <= arc.prec) {
+      return null;
+    }
+
+    const [operandAt, operandPath] = peeled(lang, operandTerm, [...path, 0]);
+    const operandLeaf = glueLeaf(printer, combiner, operandAt, operandPath);
+
+    return operandLeaf === null
+      ? null
+      : whole(
+          setTight(
+            printer,
+            path,
+            operandLeaf,
+            laid(notation.token, path, "token"),
+          ),
+        );
+  }
+
+  return null;
 }
 
 /** The argument of a coercion node, or null when it is not one. */

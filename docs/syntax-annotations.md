@@ -14,7 +14,7 @@ Attachment rules:
 
 | Annotation | Attaches to |
 |---|---|
-| `juxtaposed` | a binary term whose arguments and result share one sort |
+| `juxtaposed` | a two-place term with an infix notation |
 | `elided` | a nullary term |
 | `role` | a `sort`, a `term`, a `def`, an `axiom`, or a `theorem` |
 | `alias` | an `axiom` or a `theorem` |
@@ -207,31 +207,72 @@ Engine text has no elision, since the engine never sees the annotation:
 read in engine mode, as a theory's own statements are, `P s` is `P`
 applied to `s`, and bare `P` is incomplete.
 
-## `juxtaposed [compound]`
+## `juxtaposed [compound] [bare-application]`
 
 ```text
 --| @syntax juxtaposed
 term scomma (s t: seq): seq;
 ```
 
-Adjacency of this combiner's sort denotes it anywhere in surface text.
-The annotated term must be binary and homogeneous (`S × S → S`), must
-carry an *infix* notation — adjacency inherits its precedence and
-associativity, and the engine cannot read invisibility either way (engine
-mode prints `x , y`) — and is unique per sort (all validated).
+Two operands written side by side denote this term anywhere in surface
+text, when their sorts fit its two arguments. The annotated term must
+take two arguments and carry an *infix* notation — adjacency inherits its
+precedence and associativity, and the engine cannot read invisibility
+either way (engine mode prints `x , y`). Its arguments and result may be
+three different sorts: `term smul (c: num) (x: vec): vec` written `kv`.
 
-The reading has two faces. In **argument position**, a declared name's
-arguments glue — `Rxy` is `R` applied to the sequence `x·y`, the
-pre-2019 forallx shape. What glues there: single-chunk operands —
-`@vars` tokens, nullary declared names, and nullary notations (an
-`∅`-style constant) — whose sort coerces into the combiner's, consumed
-greedily. **Free-standing**, adjacency of any two expressions of the
-sort is the combiner itself, written as nothing: with a juxtaposed
-product `mul` at `infixl … prec 70`, `ab` is `a*b`, `abc` folds left,
-and `a(bc)` nests right, exactly as the visible operator would. The arc
-never reaches across a written infix, and it is only ever an offer: a
-right-hand side that fails to parse, or to coerce into the combiner's
-sort, simply ends the expression.
+A language may have several juxtaposed terms, and the sort of the left
+operand says which one adjacency means, so the reader refuses two that
+take the same left operand, counting coercions (`juxtaposed_overlap`).
+Each is then an operator of its own, written as nothing, and precedence
+treats it exactly as it would a visible one. With a product `mul` on
+terms and an argument comma on sequences of them, `Fab` could be
+`F(a·b)` or `F(a, b)`; with scalar and number products both after a
+number, `klv` could be `(kl)v` or `k(lv)`. Nothing in the text says
+which. The reader also refuses two with the same result sort
+(`juxtaposed_duplicate`), since a juxtaposed argument of that sort reads
+through its one combiner.
+
+The reading has two faces, which are one mechanism. **Free-standing**,
+adjacency of any two expressions of the sort is the combiner itself,
+written as nothing: with a juxtaposed product `mul` at `infixl … prec
+70`, `ab` is `a*b`, `abc` folds left, and `a(bc)` nests right, exactly as
+the visible operator would. In **argument position**, a declared name's
+argument is an expression of the combiner's sort read at the combiner's
+precedence — `Rxy` is `R` applied to the sequence `x·y`, the pre-2019
+forallx shape — so its operands fold through the same invisible
+operator. An operand is therefore anything that binds tighter than the
+arc: a variable, a constant, a name applied to bracketed arguments
+(`Ff(a)`, `Rf(a)g(b)`), a postfix application (`Fx'`). The arc is only
+ever an offer: a right-hand side that fails to parse, or to coerce into
+the combiner's sort, simply ends the expression.
+
+The operands fold along the notation's associativity: an `infixl`
+comma builds `((x,y),z)`, an `infixr` one `x,(y,z)` — so an argument list
+built by `term cons (t: tm) (s: seq): seq` and a coercion from `tm` reads
+`Rxyz` too. A combiner whose result does not fit back into the side it
+chains on does not chain: `num × vec → vec` reads `klv` as `k(lv)` under
+`infixr`, and refuses it under `infixl`.
+
+A juxtaposed argument is read the way MM0 reads a prefix notation's
+operand, at the combiner's precedence, so precedence alone says where it
+ends. An operator that binds tighter is read into it: with `+` above the
+argument comma, `Rab+c` is `R(a, b+c)` and `ha+b` is `h(a+b)`. One that
+binds looser ends it: `Fx ∧ Gy` ends at `∧`. And like a prefix notation,
+the argument stands only where its context admits that precedence; where
+the context binds tighter, the argument needs brackets
+(`needs_parentheses`). Display follows suit: `h(a) + b` keeps its
+brackets, since `ha+b` would read otherwise.
+
+So an argument comma belongs **above** everything an atom can stand
+under or beside: the connectives, `=`, and the prefix notations whose
+operand can be an atom — a quantifier, negation. Magnus, the Logic Book
+and the other built-in languages put it at 60. Under a quantifier at 40
+a comma at 10 could never take an argument (`∀xRxy` has no reading), and
+the reader warns of it (`juxtaposed_below_prefix`, naming the prefix
+notation). MM0 refuses a prefix notation at the same precedence as a
+left-associative infix, so a prefix notation that must hold an atom sits
+at most one below the comma (the truth trees' `✓` is at 59).
 
 Because adjacency *is* the combiner's notation, the notation's
 precedence must sit where a written term-level infix would: **above**
@@ -240,13 +281,31 @@ the predicates over its sort. A product at `prec 70` under an `=` at
 `ab=c` has no parse at all, since the glue slot swallows `b=c` and then
 cannot coerce it.
 
+An application inside an argument slot takes its arguments bracketed —
+`Ff(a)`, never `Ffa` — as MM0 itself requires of an application in an
+argument slot (`succ succ x` is refused). `@syntax juxtaposed
+bare-application` lifts that: `Ffa` is `F(f(a))` and `Rgabc` is
+`R(g(a,b), c)` for a binary `g`, each argument of the bare application
+read at max (so `f(f(a))` glues as `ff(a)`). The reader refuses the flag
+where it would be ambiguous. When a name that can stand in the slot has
+an argument sort with an `@syntax elided` unit, `Fga` could be `F(g(a))`
+or `F(g, a)` (`juxtaposed_bare_elided`). When its argument sort is itself
+juxtaposed, the name would take every operand after it, and `Rhab` could
+be `R(h(a), b)` or `R(h(a, b))` (`juxtaposed_bare_variadic`). Display
+follows the flag.
+
 `@syntax juxtaposed compound` additionally admits a parenthesized group
-as a glue operand in argument position — `F(x)(y)`, `Fa(b)`,
-`(lambda x)a` — folding through the combiner like any other leaf. This
-is opt-in rather than inferred because under a variadic sequence with an
-elided unit (Magnus's `seq`) the group is already spoken for: `P(Q)` is
-parenthesized application, and a second reading of the same text is
-exactly the ambiguity this parser exists to refuse.
+as an operand in argument position — `F(x)(y)`, `Fa(b)`, `(lambda x)a`
+— folding through the combiner like any other operand, and a leading
+group is then the first operand rather than application syntax. It suits
+a sort whose compound operands are only ever written as groups, as in a
+lambda calculus or a composition of functions. It is opt-in, not
+inferred, because in a sort where names apply to bracketed arguments
+(the Logic Book's functors) a group after one has two plausible owners:
+`Ff(a)(b)` reads as `F(f(a), b)` inside a predicate, while `f(a)(b)` on
+its own would fold into `f`. Without the flag a group is never an
+operand, so `F(x)(y)` and `Fa(b)` are refused, as Magnus refuses them.
+The two flags combine, in either order.
 
 Engine text has neither face, since the engine never sees the
 annotation: read in engine mode, as a theory's own statements are,
@@ -417,10 +476,9 @@ is refused.
   it, whatever else it declares — that is what declaring one is for — and
   `spellingsOf` lists it first. `SurfaceLanguage.canonical` is display's
   choice; `engineCanonical` is the engine's, and never holds one.
-- **Juxtaposition.** A glued argument is one token (`Rxy`), so a postfix
-  application is never glued onto a name: display brackets the arguments
-  instead (`R(x'y)` where the argument comma is itself juxtaposed), which
-  reads back.
+- **Juxtaposition.** A postfix notation binds tighter than an argument
+  comma, so a postfix application is an operand of a juxtaposed argument
+  like any other, and display glues it: `Rx'y`.
 
 ## `elab $ <pattern> $ => $ <template> $ [input-only]`
 
